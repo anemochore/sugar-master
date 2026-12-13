@@ -17,7 +17,7 @@ export async function analyzeGlobal(audio, options = {}) {
   const spatial = await measureStereo(audio, options, waveform.dc);
   const shared = await measureSpectrum(audio, config, options);
   const { spectrum, stereoBands } = shared;
-  const { clipEvents, longestClipRun, leadingSilenceSec, trailingSilenceSec, dc, dcOffsetDbfs,
+  const { clipEvents, longestClipRun, hardClipEvents, longestHardClipRun, hardClipExamples, leadingSilenceSec, trailingSilenceSec, dc, dcOffsetDbfs,
     rmsTimeline, rmsDbfs, samplePeakDbfs, crestFactorDb, dr } = waveform;
   const integrated = level.integratedLufs;
   return {
@@ -38,7 +38,8 @@ export async function analyzeGlobal(audio, options = {}) {
       })),
     },
     spectrum, stereo: { ...spatial, bands: stereoBands },
-    qc: { dc, dcOffsetDbfs, clipEvents, longestClipRun, leadingSilenceSec, trailingSilenceSec },
+    qc: { dc, dcOffsetDbfs, clipEvents, longestClipRun, hardClipEvents, longestHardClipRun, hardClipExamples,
+      leadingSilenceSec, trailingSilenceSec },
     pitch: { status: "unavailable", reason: "notImplemented" },
   };
 }

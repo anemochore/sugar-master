@@ -30,8 +30,15 @@ export const analysisCases = {
   },
   async severeClippingIsNotTreatedAsARepairableGainIssue() {
     const src = tone({ seconds: 2 });
+    const loud = withChannels(src, [src.channels[0].map((x, i) => i < 480 ? .996 + i / 300000 : x)]);
+    const nearFullScale = await analyze(loud, { noise: false });
+    ok(nearFullScale.qc.clipEvents === 1 && nearFullScale.qc.hardClipEvents === 0);
+    ok(nearFullScale.findings.some(f => f.id === "near_full_scale"));
+    ok(assessFeasibility(nearFullScale).status !== "source_revision_recommended");
     const clipped = withChannels(src, [src.channels[0].map((x, i) => i < 480 ? 1 : x)]);
     const analysis = await analyze(clipped, { noise: false });
+    ok(analysis.qc.hardClipEvents === 1 && analysis.qc.longestHardClipRun === 480);
+    ok(analysis.qc.hardClipExamples[0].channel === 0 && analysis.qc.hardClipExamples[0].samples === 480);
     ok(assessFeasibility(analysis).status === "source_revision_recommended");
     const proposal = await proposeMastering(clipped, analysis, null, { sourceType: "suno_original" });
     ok(!proposal.operations.some(item => item.type === "normalize" && item.selectedByDefault));

@@ -1,0 +1,399 @@
+
+"""Chromium integration checks. Install websocket-client to run."""
+import argparse
+from contextlib import closing
+from functools import partial
+import http.server
+import json
+from pathlib import Path
+import subprocess
+import tempfile
+import threading
+import urllib.request
+from urllib.parse import unquote
+
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from browser_smoke import wait_until
+import websocket
+
+
+class StaticHost(http.server.SimpleHTTPRequestHandler):
+    def translate_path(self, path):
+        if path.startswith("/sugar-master/"):
+            path = path[len("/sugar-master"):]
+        return super().translate_path(path)
+
+    def log_message(self, *args):
+        pass
+
+
+class DevTools:
+    def __init__(self, connection):
+        self.connection = connection
+        self.index = 0
+        self.errors = []
+
+    def call(self, method, **parameters):
+        self.index += 1
+        self.connection.send(json.dumps({"id": self.index, "method": method, "params": parameters}))
+        while True:
+            response = json.loads(self.connection.recv())
+            if response.get("id") == self.index:
+                if "error" in response:
+                    raise RuntimeError(response["error"])
+                return response["result"]
+            if response.get("method") == "Runtime.exceptionThrown":
+                self.errors.append(response["params"]["exceptionDetails"].get("exception", response["params"]))
+
+    def js(self, expression, evaluate_promise=False):
+        result = self.call("Runtime.evaluate", expression=expression, returnByValue=True,
+                           awaitPromise=evaluate_promise, userGesture=True)
+        if "exceptionDetails" in result:
+            raise AssertionError(result["exceptionDetails"])
+        return result.get("result", {}).get("value")
+
+    def wait(self, condition, description):
+        def check():
+            if self.errors:
+                raise AssertionError(self.errors)
+            return self.js(condition)
+
+        try:
+            return wait_until(check)
+        except TimeoutError as error:
+            detail = self.js("[document.title,document.querySelector('#task-status')?.textContent,document.querySelector('#error')?.textContent]")
+            raise AssertionError(f"{description}: {detail}") from error
+
+    def click(self, id_):
+        self.js(f"$id({json.dumps(id_)}).click()")
+
+    def change(self, selector, value):
+        self.js(f"field({json.dumps(selector)}, {json.dumps(value)})")
+
+    def file(self, path):
+        doc = self.call("DOM.getDocument")["root"]["nodeId"]
+        input_ = self.call("DOM.querySelector", nodeId=doc, selector="#file-input")["nodeId"]
+        self.call("DOM.setFileInputFiles", nodeId=input_, files=[str(path.resolve())])
+
+
+def run(client, samples, downloads, dev, quick):
+    client.wait("document.querySelectorAll('.pair').length>=8", "initial workspace")
+    client.js("""globalThis.$id=id=>document.getElementById(id);
+    globalThis.field=(sel,value)=>{const el=document.querySelector(sel);el.value=value;
+      el.dispatchEvent(new Event('change',{bubbles:true}));};
+    $id('file-input').addEventListener('change',e=>globalThis.testFile=e.target.files[0],true);
+    true""")
+    client.call("Page.setDownloadBehavior", behavior="allow", downloadPath=str(downloads))
+    if dev:
+        judgments = client.js("""(async()=>{
+          const {assessFeasibility}=await import('/src/diagnostics/findings.js');
+          const {assessment}=await import('/src/ui/views.js');
+          const cases=[[],[{severity:'minor',repairability:'repairable',confidence:'measured'}],
+            [{severity:'moderate',repairability:'partial',confidence:'measured'}],
+            [{severity:'severe',repairability:'notRepairable',confidence:'measured'}]];
+          return cases.map(list=>{
+            const findings=list.map((value,i)=>({...value,id:'test-'+i,message:'판정 테스트',range:null}));
+            const before={info:{durationSec:1},findings};
+            assessment({assessment:assessFeasibility(before),before});
+            return [$id('assessment').dataset.status,$id('assessment-title').textContent];
+          });
+        })()""", True)
+        assert judgments == [
+            ["good", "양호"], ["mastering_recommended", "마스터링 권장"],
+            ["limited_improvement", "제한적 개선 가능"], ["source_revision_recommended", "원본 수정 권장"],
+        ]
+        client.js("""{
+          const data=new DataTransfer();
+          data.items.add(new File(['not a WAV'],'invalid.wav',{type:'audio/wav'}));
+          $id('drop-zone').dispatchEvent(new DragEvent('drop',{dataTransfer:data,bubbles:true,cancelable:true}));
+        }""")
+        client.wait("!$id('error').hidden && $id('analyze').disabled", "invalid dropped WAV")
+    client.file(samples / "Meereslied.wav")
+    client.wait("!$id('source-type').disabled && /Meereslied/.test($id('file-name').textContent)", "WAV load")
+    assert client.js("$id('source-type').value==='' && $id('analyze').disabled")
+    assert client.js("$id('source-type').querySelector('[value=mastered]').textContent==='전문 마스터링을 거친 음원'")
+    client.click("analyze")
+    assert client.js("$id('plan-section').hidden")
+    client.change("#source-type", "unknown")
+    assert client.js("!$id('analyze').disabled")
+    client.click("analyze")
+    client.click("cancel")
+    client.wait("$id('task-status').textContent==='작업 취소' && !$id('analyze').disabled", "analysis cancellation")
+    client.click("analyze")
+    client.wait("!$id('master').disabled", "Meereslied analysis")
+    assert client.js("$id('analysis-rows').textContent.includes('3:56.696')")
+    assert client.js("document.querySelectorAll('[data-kind=local_spectral_correction]').length===1")
+    assert client.js("document.querySelectorAll('[data-kind=microburst]').length===27")
+    assert client.js("$id('analysis-rows').textContent.includes('검출 921개 · 검토 표시 27개')")
+    assert client.js("""[...document.querySelectorAll('[data-key]')].find(x=>x.dataset.key==='eq:bass').value==='-1'""")
+    assert client.js("""[...document.querySelectorAll('[data-key]')].find(x=>x.dataset.key==='eq-bass:on').checked===false""")
+    client.js("""[...$id('plan-list').querySelectorAll('summary')].find(x=>x.textContent.startsWith('마이크로 버스트')).parentElement.open=true""")
+    client.wait("$id('plan-list').querySelectorAll('td').length>0", "candidate table")
+    assert client.js("$id('plan-list').querySelectorAll('tbody tr').length===27")
+    client.js("""$id('plan-list').querySelector('[data-key="batch-select:microburst"]').click()""")
+    assert client.js("$id('plan-list').textContent.includes('27 / 27 선택')")
+    client.js("""$id('plan-list').querySelector('[data-key="batch-clear:microburst"]').click()""")
+    assert client.js("$id('plan-list').textContent.includes('0 / 27 선택')")
+
+    assert client.js("document.querySelector('[id^=row-local-eq-] input[type=checkbox]').disabled")
+    assert client.js("$id('analysis-rows').textContent.includes('청취 구간 제안 3:56.696–3:58.846')")
+    client.js("""document.querySelector('[data-key$=":suggested-listen"]').click()""")
+    client.wait("$id('listen-range').textContent.includes('3:56.696–3:58.846')", "suggested range preview")
+    client.click("mini-stop")
+    client.js("""document.querySelector('[data-key$=":use-range"]').click()""")
+    client.wait("!document.querySelector('[id^=row-local-eq-] input[type=checkbox]').disabled", "accept suggested range")
+    assert client.js("!document.querySelector('[id^=row-local-eq-] input[type=checkbox]').checked")
+    client.js("document.querySelector('[id^=row-local-eq-] input[type=checkbox]').click()")
+    assert client.js("document.querySelector('[data-kind=local_spectral_correction].planned')!==null")
+    client.click("reset")
+    client.wait("!$id('master').disabled && document.querySelector('[id^=row-local-eq-] input[type=checkbox]').disabled",
+                "restore unconfirmed range")
+    if dev:
+        client.change('[data-key="eq:bass"]', 1)
+        client.wait("!$id('master').disabled", "EQ proposal")
+        assert client.js("""[...document.querySelectorAll('[data-key]')].find(x=>x.dataset.key==='eq-bass:on').checked===false""")
+        client.js("""{
+          const box=document.querySelector('[id^=row-burst-] input[type=checkbox]');
+          box.click();
+        }""")
+        assert client.js("document.querySelector('[id^=row-burst-] input[type=checkbox]').checked")
+        client.click("reset")
+        client.wait("!$id('master').disabled", "reset to engine defaults")
+        assert client.js("""[...document.querySelectorAll('[data-key]')].find(x=>x.dataset.key==='eq:bass').value==='-1'""")
+        assert client.js("!document.querySelector('[id^=row-burst-] input[type=checkbox]').checked")
+    assert client.js("$id('download-wav').disabled")
+    assert client.js("[...document.querySelectorAll('[data-key]')].filter(x=>x.dataset.key.startsWith('eq:')).length===4")
+    client.change("[data-key=bands]", "seven")
+    assert client.js("$id('analysis-rows').textContent.includes('brilliance')")
+    client.change("[data-key=bands]", "four")
+    client.click("view-log")
+    assert client.js("$id('report-dialog').open && $id('dialog-body').textContent.includes('원본 분석')")
+    client.click("log-raw")
+    before_log = client.js("$id('dialog-body').textContent")
+    assert "236.696" in before_log
+    client.click("copy-log")
+    client.wait("$id('copy-status').textContent.length>0", "report copy")
+    client.call("Input.dispatchKeyEvent", type="keyDown", key="Escape", code="Escape", windowsVirtualKeyCode=27)
+    client.call("Input.dispatchKeyEvent", type="keyUp", key="Escape", code="Escape", windowsVirtualKeyCode=27)
+    client.wait("!$id('report-dialog').open && document.activeElement===$id('view-log')", "Escape and focus restoration")
+    client.click("download-json")
+    client.click("download-log")
+    before_json_path = downloads / "Meereslied.before.json"
+    wait_until(before_json_path.is_file)
+    before = json.loads(before_json_path.read_text(encoding="utf-8"))["before"]
+    before_log_path = downloads / "Meereslied.before.log"
+    wait_until(before_log_path.is_file)
+    assert before_log_path.read_text(encoding="utf-8") == before_log
+    client.change("#source-type", "suno_original")
+    client.wait("!$id('master').disabled && $id('target-summary').textContent.includes('-14')", "policy change")
+    for op in client.js("""[...document.querySelectorAll('[data-key$=":on"]:checked')].map(x=>x.dataset.key)"""):
+        if op != "normalize:on":
+            client.js(f'document.querySelector(\'[data-key="{op}"]\').click()')
+    assert client.js("[...document.querySelectorAll('[data-key]')].find(x=>x.dataset.key==='normalize:on').checked")
+    client.click("master")
+    if client.js("$id('review-dialog').open"):
+        client.js("$id('review-dialog').querySelector('[value=accept]').click()")
+    client.wait("!$id('download-wav').disabled", "verified master")
+    client.click("view-log")
+    client.change("#log-select", "after")
+    assert client.js("$id('dialog-body').textContent.includes('출력 분석')")
+    client.change("#log-select", "master")
+    client.click("close-log")
+    client.click("download-wav")
+    client.click("download-json")
+    client.click("download-log")
+    wav_path = downloads / "Meereslied.master.wav"
+    master_path = downloads / "Meereslied.master.json"
+    wait_until(wav_path.is_file)
+    wait_until(master_path.is_file)
+    wait_until((downloads / "Meereslied.master.log").is_file)
+    report = json.loads(master_path.read_text(encoding="utf-8"))
+    assert report["before"] == before, "Policy reevaluation changed the audio measurements"
+    assert [op["type"] for op in report["appliedOperations"]] == ["normalize"]
+    gain = report["appliedOperations"][0]["actualSettings"]["gainDb"]
+    assert abs(gain - 2.002) < .02
+    assert abs(report["after"]["loudness"]["integratedLufs"] - (-14)) < .05
+    assert report["verification"]["status"] != "failed"
+    assert wav_path.open("rb").read(12)[8:] == b"WAVE"
+    assert client.js("$id('result-body').textContent.includes('실제 적용 범위')")
+    client.js("document.querySelector('[data-mode=b]').click()")
+    client.wait("$id('audio').readyState>=1", "master playback ready")
+    client.js("$id('seek').value=32;$id('seek').dispatchEvent(new Event('input'));$id('play').click()")
+    client.wait("!$id('audio').paused && $id('audio').currentTime>=32", "master playback and scrub")
+    client.js("document.querySelector('[data-mode=a]').click()")
+    client.wait("$id('audio').readyState>=1 && $id('audio').currentTime>=32", "aligned A/B")
+    client.js("$id('audio').pause();document.querySelector('[data-kind=local_spectral_correction]').click()")
+    client.wait("$id('listen-range').textContent.includes('3:56')", "candidate listening")
+    client.js("window.scrollTo(0,0)")
+    client.wait("!$id('mini-player').hidden && getComputedStyle($id('mini-player')).position==='fixed'", "floating mini player")
+    client.click("mini-stop")
+    assert client.js("$id('audio').paused && $id('mini-play').textContent===$id('play').textContent")
+    client.js("$id('listen').scrollIntoView()")
+    client.wait("$id('mini-player').hidden", "mini hides when full player is visible")
+
+    client.js("$id('audio').pause();$id('loop').checked=true;document.querySelector('[data-mode=diff]').click()")
+    client.wait("$id('diff-hint').hidden===false && $id('audio').readyState>=1 && $id('audio').duration<2", "local matched difference")
+
+    print("Meereslied browser render, audio and downloads passed", flush=True)
+
+    if dev:
+        # Call the public engine directly with the exact UI options and compare WAV bytes and report data.
+        direct = client.js("""(async()=>{
+          const e=await import('/src/index.js'), audio=await e.decodeWav(testFile);
+          const r=await e.runMastering(audio,{analysisOptions:{includeTransitions:true},
+            policyOptions:{sourceType:'suno_original',truePeakCeilingDbtp:-1,allowLimiting:false,
+              eqGains:{},stereoWidthScale:1,repairRanges:{}},selections:[{id:'normalize',strength:'weak'}],
+            outputOptions:{bitDepth:24}});
+          const digest=await crypto.subtle.digest('SHA-256',await r.wav.blob.arrayBuffer());
+          return {fingerprint:r.report.after.info.audioFingerprint,operations:r.report.appliedOperations,
+            verification:r.report.verification,sha:[...new Uint8Array(digest)].map(n=>n.toString(16).padStart(2,'0')).join('')};
+        })()""", True)
+        from hashlib import sha256
+        assert direct["fingerprint"] == report["after"]["info"]["audioFingerprint"]
+        assert direct["operations"] == report["appliedOperations"]
+        assert direct["verification"] == report["verification"]
+        assert direct["sha"] == sha256(wav_path.read_bytes()).hexdigest()
+        print("Public engine report and WAV SHA-256 match", flush=True)
+
+    if not quick:
+        wav_path.unlink()
+        client.change("#bit-depth", 16)
+        client.wait("$id('task-status').textContent==='WAV 형식 변경 완료'", "verified 16-bit re-export")
+        client.click("download-wav")
+        wait_until(wav_path.is_file)
+        assert int.from_bytes(wav_path.open("rb").read(36)[34:36], "little") == 16
+        client.change("#source-type", "mastered")
+        client.wait("$id('result-note').textContent.includes('이전 설정')", "stale result marker")
+        client.file(samples / "Nachhall.wav")
+        client.wait("!$id('source-type').disabled && /Nachhall/.test($id('file-name').textContent)", "new source")
+        assert client.js("$id('source-type').value==='' && $id('analyze').disabled")
+        assert client.js("$id('download-wav').disabled && $id('results').hidden")
+        client.change("#source-type", "mastered")
+        client.click("analyze")
+        client.wait("!$id('master').disabled", "Nachhall analysis")
+        assert client.js("!document.querySelector('[data-kind=local_spectral_correction]')")
+        client.click("download-json")
+        second = downloads / "Nachhall.before.json"
+        wait_until(second.is_file)
+        data = json.loads(second.read_text(encoding="utf-8"))["before"]
+        assert all(event["anomalyLevel"] != "high" for event in data["discontinuities"])
+        print(f"Nachhall: {data['loudness']['integratedLufs']:.3f} LUFS, 0 high anomalies", flush=True)
+
+        client.js("""{
+          const bytes=new ArrayBuffer(44+16000), header=new DataView(bytes);
+          const tag=(p,text)=>[...text].forEach((c,i)=>header.setUint8(p+i,c.charCodeAt(0)));
+          const u16=(p,v)=>header.setUint16(p,v,true), u32=(p,v)=>header.setUint32(p,v,true);
+          tag(0,'RIFF'); u32(4,bytes.byteLength-8); tag(8,'WAVE');
+          tag(12,'fmt '); u32(16,16); u16(20,1); u16(22,1); u32(24,8000);
+          u32(28,16000); u16(32,2); u16(34,16); tag(36,'data'); u32(40,16000);
+          const transfer=new DataTransfer();
+          transfer.items.add(new File([bytes],'silence-fixture.wav',{type:'audio/wav'}));
+          $id('drop-zone').dispatchEvent(new DragEvent('drop',{dataTransfer:transfer,bubbles:true,cancelable:true}));
+        }""")
+        client.wait("!$id('source-type').disabled && /silence-fixture/.test($id('file-name').textContent)", "valid WAV drop")
+        assert client.js("$id('source-type').value==='' && $id('analyze').disabled")
+        client.change("#source-type", "unknown")
+        client.click("analyze")
+        client.wait("!$id('master').disabled", "silence fixture analysis")
+        assert client.js("$id('analysis-rows').textContent.includes('통합 음량 측정 불가')")
+        assert client.js("$id('plan-summary').textContent.includes('선택된 보정 없음')")
+        client.click("master")
+        assert client.js("$id('review-dialog').open")
+        client.js("$id('review-dialog').querySelector('[value=accept]').click()")
+        client.wait("!$id('download-wav').disabled", "unprocessed WAV export")
+        client.click("download-wav")
+        no_op = downloads / "silence-fixture.master.wav"
+        wait_until(no_op.is_file)
+        assert not any(no_op.read_bytes()[44:])
+
+    assert not client.errors, client.errors
+    print(f"Meereslied: {before['loudness']['integratedLufs']:.3f} → "
+          f"{report['after']['loudness']['integratedLufs']:.3f} LUFS; gain {gain:+.3f} dB", flush=True)
+
+
+def verify_clipping_section(client, wav, downloads):
+    client.file(wav)
+    client.wait("!$id('source-type').disabled && /Blackest Eyes/.test($id('file-name').textContent)", "clipping reference loaded")
+    client.change("#source-type", "unknown")
+    client.click("analyze")
+    client.wait("$id('assessment').dataset.status==='source_revision_recommended'", "full-scale clipping finding")
+    panel = "analysis-section-07"
+    assert client.js(f"$id('{panel}').querySelector('summary .section-flag.issue').textContent.includes('★')")
+    assert client.js(f"$id('{panel}').textContent.includes('−0.1 dBFS 근접 구간')")
+    client.js(f"$id('{panel}').querySelector('summary').click()")
+    assert client.js(f"!$id('{panel}').open")
+    client.change("#source-type", "mastered")
+    client.wait("!$id('source-type').disabled", "policy update")
+    assert client.js(f"!$id('{panel}').open")
+    client.js("""$id('assessment-reasons').querySelector('a[href="#analysis-section-07"]').click()""")
+    assert client.js(f"$id('{panel}').open && document.activeElement===$id('{panel}').querySelector('summary')")
+    client.js(f"$id('{panel}').querySelector('.pair details summary').click()")
+    assert client.js(f"$id('{panel}').querySelector('.pair details[open] table tbody tr').textContent.includes('0:23.30')")
+    client.js("$id('plan-section').querySelector('summary').click()")
+    assert client.js("!$id('plan-section').open")
+    client.js("$id('plan-section').querySelector('summary').click()")
+    assert client.js("$id('plan-section').open")
+    client.click("download-json")
+    path = downloads / (wav.stem + ".before.json")
+    wait_until(path.is_file)
+    report = json.loads(path.read_text(encoding="utf-8"))
+    before = report["before"]
+    assert before["qc"]["clipEvents"] == 1787
+    assert before["qc"]["longestHardClipRun"] == 27
+    assert before["qc"]["hardClipEvents"] > 1500
+    assert abs(before["loudness"]["truePeakDbtp"] - 2.232) < .01
+    assert not client.errors, client.errors
+    print(f"Blackest Eyes full-scale runs: {before['qc']['hardClipEvents']}; "
+          f"near full scale: {before['qc']['clipEvents']}; True Peak: {before['loudness']['truePeakDbtp']:.3f} dBTP", flush=True)
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--chrome", required=True)
+    parser.add_argument("--samples", required=True, type=Path)
+    parser.add_argument("--mode", choices=["dev", "pages", "file"], default="dev")
+    parser.add_argument("--quick", action="store_true")
+    parser.add_argument("--clipping-sample", type=Path)
+    args = parser.parse_args()
+    root = Path(__file__).resolve().parents[2]
+    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), partial(StaticHost, directory=str(root))) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        base = f"http://127.0.0.1:{server.server_port}"
+        url = {"dev": base + "/src/ui/", "pages": base + "/sugar-master/", "file": (root / "index.html").as_uri()}[args.mode]
+        with tempfile.TemporaryDirectory(prefix="sugar-ui-browser-", ignore_cleanup_errors=True) as profile:
+            directory = Path(profile)
+            downloads = directory / "downloads"
+            downloads.mkdir()
+            process = subprocess.Popen([args.chrome, "--headless", "--no-first-run", "--disable-background-networking",
+                "--disable-component-update", "--remote-debugging-port=0", "--user-data-dir=" + profile, url],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            try:
+                active = directory / "DevToolsActivePort"
+                wait_until(active.is_file, 25)
+                port = active.read_text(encoding="utf-8").splitlines()[0]
+                def target():
+                    with urllib.request.urlopen(f"http://127.0.0.1:{port}/json/list", timeout=10) as response:
+                        return next((tab for tab in json.load(response) if unquote(tab["url"]) == unquote(url)), None)
+                tab = wait_until(target, 25)
+                with closing(websocket.create_connection(tab["webSocketDebuggerUrl"], timeout=180, suppress_origin=True)) as socket:
+                    client = DevTools(socket)
+                    client.call("Runtime.enable")
+                    if args.mode == "file":
+                        client.call("Network.enable")
+                        client.call("Network.emulateNetworkConditions", offline=True, latency=0,
+                                    downloadThroughput=0, uploadThroughput=0)
+                    run(client, args.samples, downloads, args.mode == "dev", args.quick)
+                    if args.clipping_sample:
+                        verify_clipping_section(client, args.clipping_sample, downloads)
+                    socket.send(json.dumps({"id":client.index + 1, "method":"Browser.close"}))
+                    process.wait(timeout=12)
+            finally:
+                if process.poll() is None:
+                    process.terminate()
+                    process.wait(timeout=15)
+        server.shutdown()
+    print(f"UI smoke passed ({args.mode})")
+
+
+if __name__ == "__main__":
+    main()

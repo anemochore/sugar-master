@@ -65,12 +65,14 @@ export const dspCases = {
     const before = await analyze(audio, { noise: false });
     const event = before.discontinuities[0];
     ok(event, "expected a tonal step");
+    const range = event.rangeSuggestion?.range;
+    ok(range && range.startSec === event.timeSec && range.endSec > range.startSec + 1 &&
+      range.endSec <= audio.duration, "expected a bounded listening suggestion");
+    ok(event.affectedRange === null && event.rangeStatus === "unconfirmed");
     const draft = await proposeMastering(audio, before);
     const pending = draft.operations.find(x => x.type === "local_spectral_correction");
     ok(pending.requiresReview && pending.range === null && !pending.selectedByDefault);
-    const proposal = await proposeMastering(audio, before, null, { repairRanges: {
-      [event.id]: { startSec: event.timeSec, endSec: 4.25 },
-    } });
+    const proposal = await proposeMastering(audio, before, null, { repairRanges: { [event.id]: range } });
     const selection = proposal.operations.find(x => x.type === "local_spectral_correction");
     const result = await applyMastering(audio, validatePlan(proposal, [selection.id]));
     ok(result.appliedOperations[0].applied);

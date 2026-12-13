@@ -1,8 +1,8 @@
-export const POLICY_VERSION = "conservative-1";
+export const POLICY_VERSION = "conservative-3";
 
 export const THRESHOLDS = Object.freeze({
   clipRunSevereMs: 5, repeatedClipEvents: 8, subsonicToBassDb: -18,
-  stereoBassLossDb: -2, heavyCompressionDr: 5, severeDiscontinuity: 8,
+  bassListeningReviewRatio: .35, stereoBassLossDb: -2, heavyCompressionDr: 5, severeDiscontinuity: 8,
 });
 
 const whole = analysis => ({ startSec: 0, endSec: analysis.info.durationSec });
@@ -15,12 +15,16 @@ export function makeFindings(analysis) {
   const { qc, spectrum, stereo, dynamics, discontinuities, noise, leveler } = analysis;
   const results = [];
   const all = whole(analysis);
-  if (qc.clipEvents) {
-    const severe = qc.longestClipRun * 1000 / analysis.info.sampleRate >= THRESHOLDS.clipRunSevereMs ||
-      qc.clipEvents >= THRESHOLDS.repeatedClipEvents;
+  if (qc.hardClipEvents) {
+    const severe = qc.longestHardClipRun * 1000 / analysis.info.sampleRate >= THRESHOLDS.clipRunSevereMs ||
+      qc.hardClipEvents >= THRESHOLDS.repeatedClipEvents;
     results.push(finding(null, "printed_clipping", { severity: severe ? "severe" : "moderate",
-      confidence: "measured", repairability: "notRepairable", range: null, reasons: ["CLIP_RUNS"],
-      message: "연속 피크가 검출됐어. 이미 잘린 파형은 게인 조절로 복원하기 어려워." }));
+      confidence: "measured", repairability: "notRepairable", range: null, reasons: ["FULL_SCALE_FLAT_RUNS"],
+      message: "풀스케일에 붙어 평평해진 구간이 검출됐어. 게인을 낮춰도 이미 잘린 파형은 복원되지 않아." }));
+  } else if (qc.clipEvents) {
+    results.push(finding(null, "near_full_scale", { severity: "minor", confidence: "review",
+      repairability: "partial", range: null, reasons: ["NEAR_FULL_SCALE_RUNS"],
+      message: "풀스케일에 가까운 연속 피크가 있어. 같은 최대값이 반복되는 구간은 검출되지 않았어." }));
   }
   for (const event of discontinuities.filter(x => x.anomalyLevel === "high")) {
     results.push(finding(event.id, "spectral_discontinuity", {
@@ -54,6 +58,14 @@ export function makeFindings(analysis) {
     severity: "minor", confidence: "measured", repairability: "repairable", range: all,
     reasons: ["SUBSONIC_BAND_ENERGY"], message: "20 Hz 아래 에너지가 비교적 커. 필요한 저음인지 확인해.",
   }));
+  const bassBalance = spectrum.displayBands.find(b => b.id === "bass");
+  if (spectrum.lowEndReliance > THRESHOLDS.bassListeningReviewRatio && bassBalance?.status === "measured") {
+    results.push(finding(null, "bass_balance_review", {
+      severity: "minor", confidence: "review", repairability: "partial", range: all,
+      reasons: ["MONO_ENERGY_SHARE_BELOW_120_HZ"],
+      message: "120 Hz 아래 저역 비중이 높아. 가벼운 저역 EQ를 원본과 비교해 들어봐.",
+    }));
+  }
   const bass = stereo.bands.find(b => b.id === "bass20To200");
   if (bass?.monoLossDb !== null && bass?.monoLossDb <= THRESHOLDS.stereoBassLossDb) results.push(finding(null, "bass_mono_loss", {
     severity: "moderate", confidence: "measured", repairability: "partial", range: all,

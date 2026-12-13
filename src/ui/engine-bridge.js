@@ -1,0 +1,143 @@
+import {
+  analyze,
+  applyMastering,
+  assessFeasibility,
+  comparisonGains,
+  createComparisonAudio,
+  decodeWav,
+  encodeWav,
+  proposeMastering,
+  validatePlan,
+  verifyMasterExport,
+} from "../index.js";
+
+let input, before, lastGood, active, current;
+
+function peaks(audio) {
+  const count = Math.min(audio.length, 800);
+  return Array.from({ length: count }, (_, block) => {
+    const start = Math.floor(block * audio.length / count);
+    const end = Math.floor((block + 1) * audio.length / count);
+    let max = 0;
+    for (const channel of audio.channels) {
+      for (let i = start; i < end; i++) {
+        max = Math.max(max, Math.abs(channel[i]));
+      }
+    }
+    return max;
+  });
+}
+
+async function makeProposal(policy) {
+  const assessment = assessFeasibility(before, policy);
+  current = {
+    assessment,
+    proposal: await proposeMastering(input, before, assessment, policy),
+  };
+  return current;
+}
+
+async function exportResult(record, outputOptions, executionOptions) {
+  const result = await verifyMasterExport(
+    input,
+    record.before,
+    record.assessment,
+    record.proposal,
+    record.plan,
+    record.rendering,
+    { outputOptions, executionOptions },
+  );
+  const { audio, ...reply } = result;
+  if (result.wav) {
+    lastGood = { ...record, audio, after: result.report.after };
+    reply.waveform = peaks(audio);
+    reply.playback = comparisonGains(record.before, lastGood.after);
+  }
+  return reply;
+}
+
+globalThis.addEventListener(
+  "message",
+  async ({ data: { id, type, payload = {} } }) => {
+    if (type === "cancel") {
+      if (active?.id === id) active.controller.abort();
+      return;
+    }
+    const send = (kind, data) => globalThis.postMessage({ id, kind, data });
+    if (active) {
+      return send("error", {
+        name: "InvalidStateError",
+        message: "오디오 작업을 진행 중이야.",
+      });
+    }
+    const controller = new AbortController();
+    const ctx = {
+      signal: controller.signal,
+      onProgress: (event) => send("progress", event),
+    };
+    active = { id, controller };
+    try {
+      let result;
+      if (type === "load") {
+        input =
+          before =
+          lastGood =
+          current =
+            undefined;
+        input = await decodeWav(payload.file, ctx);
+        result = {
+          sampleRate: input.sampleRate,
+          channels: input.numChannels,
+          durationSec: input.duration,
+          ...input.format,
+          waveform: peaks(input),
+        };
+      } else if (type === "analyze") {
+        before = await analyze(input, { ...ctx, includeTransitions: true });
+        result = { before, ...await makeProposal(payload.policy) };
+      } else if (type === "propose") {
+        result = await makeProposal(payload.policy);
+      } else if (type === "render") {
+        const { assessment, proposal } = current;
+        const { selections, outputOptions } = payload;
+        const plan = validatePlan(proposal, selections);
+        const rendering = await applyMastering(input, plan, ctx);
+        result = await exportResult(
+          { before, assessment, proposal, plan, rendering },
+          outputOptions,
+          ctx,
+        );
+      } else if (type === "reencode") {
+        if (!lastGood) throw new Error("다시 인코딩할 보정 결과가 없어.");
+        result = await exportResult(lastGood, payload.outputOptions, ctx);
+      } else if (type === "difference") {
+        if (!lastGood) throw new Error("비교할 마스터가 없어.");
+        const compare = createComparisonAudio(
+          input,
+          lastGood.audio,
+          lastGood.before,
+          lastGood.after,
+          payload.range,
+        );
+        const audio = payload.matched
+          ? compare.loudnessMatchedDifference
+          : compare.rawDifference;
+        result = {
+          blob: encodeWav(audio, { bitDepth: 32 }).blob,
+          durationSec: audio.duration,
+        };
+      } else throw new TypeError("지원하지 않는 Worker 작업");
+      if (controller.signal.aborted) {
+        throw new DOMException(
+          "작업이 취소됐어.",
+          "AbortError",
+        );
+      }
+      send("result", result);
+    } catch (error) {
+      send("error", { name: error.name, message: error.message });
+    } finally {
+      active = null;
+    }
+  },
+);

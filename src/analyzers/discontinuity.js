@@ -101,7 +101,45 @@ function scanScale(shared, window, sensitivity) {
   return hits;
 }
 
-function spectralStep(shared, time) {
+function estimateListeningRange(near, before, after, active, delta, octave, step, time, duration) {
+  const reference = [], changed = [];
+  for (const [i, [, lowHz, highHz]] of octave.entries()) {
+    if (!active[i]) continue;
+    if (lowHz >= step.lowHz && highHz <= step.highHz) changed.push(i);
+    else if (Math.abs(delta[i]) <= 4) reference.push(i);
+  }
+  if (reference.length < 2 || changed.length < 3) return null;
+  const direction = Math.sign(step.medianChangeDb);
+  const threshold = Math.max(3, Math.abs(step.medianChangeDb) * .5);
+  const windowSec = .5, maxWindows = 24;
+  const baselinePower = sum(after.map(db => 10 ** (db / 10)));
+  let matchedWindows = 0, endSec = time, stopReason = "scan_limit";
+  for (let n = 0; n < maxWindows; n++) {
+    const from = .15 + n * windowSec, to = from + windowSec;
+    if (time + to > duration) {
+      stopReason = "track_end";
+      break;
+    }
+    const next = n === 0 ? after : near(from, to);
+    const audible = next && sum(next.map(db => 10 ** (db / 10))) >= baselinePower * .01;
+    if (!audible) {
+      stopReason = "insufficient_signal";
+      break;
+    }
+    const drift = quantile(reference.map(i => next[i] - before[i]), .5);
+    const agreement = changed.filter(i => direction * (next[i] - before[i] - drift) >= threshold).length;
+    if (agreement < Math.ceil(changed.length * .6)) {
+      stopReason = "contrast_not_confirmed";
+      break;
+    }
+    matchedWindows++;
+    endSec = time + to;
+  }
+  if (matchedWindows < 2) return null;
+  return { range: { startSec: time, endSec }, windowSec, matchedWindows, stopReason };
+}
+
+function spectralStep(shared, time, duration) {
   const { frames, hopSec, octave } = shared;
   const near = (from, to) => {
     const i = Math.max(0, Math.ceil((time + from - frames[0].time) / hopSec - 1e-9));
@@ -129,7 +167,11 @@ function spectralStep(shared, time) {
         lowHz, highHz, octaves, medianChangeDb: sign * contrast, retainedEnergyRatio: retained };
     }
   }
-  return best;
+  if (!best) return null;
+  const rangeSuggestion = best.score >= 5
+    ? estimateListeningRange(near, before, after, active, delta, octave, best, time, duration)
+    : null;
+  return { step: best, rangeSuggestion };
 }
 
 const related = (a, b) => a.types.some(t => b.types.includes(t));
@@ -155,13 +197,14 @@ export async function analyzeDiscontinuity(shared, audio, config, options = {}) 
     const widths = new Set(group.filter(x => Math.abs(x.timeSec - peak.timeSec) <= .3 && related(x, peak)).map(x => x.window));
     const changeScore = peak.score * (1 + .12 * (widths.size - 1));
     if (widths.size === 1 && changeScore < 1.35) continue;
-    const step = spectralStep(shared, peak.timeSec);
+    const { step = null, rangeSuggestion = null } =
+      spectralStep(shared, peak.timeSec, audio.duration) ?? {};
     const rawScore = step?.score ?? 0;
     events.push({
       id: "discontinuity-" + (events.length + 1), timeSec: peak.timeSec,
       detectionRange: { startSec: Math.max(0, group[0].timeSec - shared.hopSec / 2),
         endSec: Math.min(audio.duration, group.at(-1).timeSec + shared.hopSec / 2) },
-      affectedRange: null, rangeStatus: "unconfirmed", rawScore, scoreScale: [0, 10],
+      affectedRange: null, rangeStatus: "unconfirmed", rangeSuggestion, rawScore, scoreScale: [0, 10],
       anomalyLevel: rawScore >= 5 ? "high" : "low", changeScore, confidence: widths.size === 2 ? "corroborated" : "singleScale",
       types: peak.types, levelChangeDb: peak.levelChangeDb,
       displayBands: config.displayBands.map(([id, lowHz, highHz], i) => ({ id, lowHz, highHz,

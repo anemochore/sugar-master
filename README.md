@@ -1,6 +1,33 @@
-# Sugar Master 엔진
+# Sugar Master
 
-Suno 등에서 만든 WAV를 브라우저 안에서 분석하고, 제안한 보정 중 선택한 항목만 적용하는 ES Modules 엔진이야. 제품 UI는 별도 명세의 범위야. 개발용 브라우저 검증 페이지는 `tests/browser.html`에 있어.
+Suno 등에서 만든 WAV를 브라우저에서 분석하고, 원하는 보정만 골라 적용할 수 있어. 원본과 마지막으로 검증을 통과한 출력을 비교해 들을 수 있어. 선택을 바꾸면 마지막 출력에 이전 설정으로 실행한 결과라는 표시가 붙어.
+
+## 개발 화면 열기
+
+저장소 루트에서 정적 서버를 실행하고 브라우저에서 [개발 화면](http://127.0.0.1:8080/src/ui/)을 열어.
+
+```sh
+python -m http.server 8080 --bind 127.0.0.1
+```
+
+개발 화면은 `src/ui/index.html`, CSS, JavaScript 모듈을 직접 읽어. WAV를 열고 파일마다 음원 유형을 선택한 뒤 분석할 수 있어. 작업은 브라우저 Worker가 실행하고 파일은 기기 안에 머물러. 개발 화면의 모듈과 Worker는 HTTP로 제공해야 해.
+
+## 정적 배포
+
+개발과 테스트가 끝난 뒤 Deno 2.8 이상에서 저장소 루트의 `index.html`을 생성해. 처음 빌드할 때는 Deno가 번들러를 내려받을 수 있어.
+
+```sh
+deno run --allow-read --allow-run --allow-write=index.html tools/build-ui.js
+deno run --allow-read --allow-run tools/build-ui.js --check
+```
+
+루트 `index.html`을 더블클릭하면 서버나 인터넷 연결 없이 실행돼. GitHub Pages에서는 배포 브랜치의 루트 디렉터리를 게시 소스로 지정하면 같은 파일이 열려. 브라우저가 자동 재생을 제한하면 재생 버튼을 눌러. 클립보드 권한이 없으면 로그 창에서 원시 텍스트를 선택해 직접 복사할 수 있어.
+
+국소 후보의 일괄 선택은 엔진이 허용한 범위만 적용하고, 기존 계획과 충돌하는 후보는 건너뛰어. 큰 재생기가 화면 밖으로 나가면 같은 오디오를 제어하는 미니 재생기가 나타나.
+
+120 Hz 아래의 합산 모노 에너지 비중이 35%를 넘으면 저역 EQ −1 dB를 비교 청취용으로 제안해. 직접 선택하면 적용돼. 국소 음색 보정은 청취로 확인한 범위와 엔진이 확인한 보정 대상 대역이 필요해. 엔진은 접합 직후 같은 대역 변화가 이어지는 첫 구간을 청취 범위로 제안해. 근거가 약해지거나 최대 분석 길이에 닿으면 제안 범위를 거기까지로 제한해. 제안은 실제 영향 범위와 별도로 표시하며, 들은 뒤 제안 범위를 사용하거나 시작·끝을 직접 조정할 수 있어. 보정은 따로 선택해야 적용돼. 피치·크로마는 현재 엔진에서 측정 불가로 표시하고, 참조 스펙트럼을 넣는 Residual EQ는 엔진 API에서 사용할 수 있어.
+
+분석 섹션은 제목을 눌러 접거나 펼 수 있어. 종합 판정의 근거에서 연결된 섹션으로 이동할 수 있고, 주의가 필요한 섹션은 별표로 표시해. 음량 및 피크 섹션은 −0.1 dBFS 이상으로 이어진 구간과 WAV 형식의 같은 풀스케일 샘플이 3개 이상 이어진 구간을 따로 세며, 풀스케일 반복의 예시를 청취할 수 있어.
 
 ## 공개 API
 
@@ -59,7 +86,7 @@ if (result.wav) {
 | 저역 의존도 | 합산 모노 STFT에서 120 Hz 미만 전력 비중. bh와 FFT·홉이 달라 경계 bin에서 차이가 있어. |
 | 불연속 | 최신 Python 검사기의 0.4/0.8초 비교 및 MAD 후보 탐색과 별도로 바로 전후 0.5초의 스펙트럼 단차에 0–10점을 매겨. 5 이상을 높은 후보로 표시해. 편곡 의도나 소실된 악기를 판정하지 않아. |
 
-표준 근거는 [ITU-R BS.1770](https://www.itu.int/rec/R-REC-BS.1770)과 [EBU Tech 3342](https://tech.ebu.ch/publications/tech3342)야. 피치·크로마는 `unavailable`로 반환해. 잡음 점수는 음악 성분에서 오탐이 생길 수 있어. Micro-burst와 지속 잡음은 기본 미선택이고, 클릭도 높은 신뢰도의 짧은 후보에만 기본 선택을 표시해. 전체보다 긴 파일은 STFT 프레임 예산을 넘으면 명확한 오류를 반환해. 분석은 Worker에서 실행하는 편이 좋아.
+표준 근거는 [ITU-R BS.1770](https://www.itu.int/rec/R-REC-BS.1770)과 [EBU Tech 3342](https://tech.ebu.ch/publications/tech3342)야. 피치·크로마는 `unavailable`로 반환해. 잡음 점수는 음악 성분에서 오탐이 생길 수 있어. Micro-burst는 엔진 검출 점수가 0.95 이상인 후보만 검토 목록으로 보내고 전체 검출 개수도 남겨. 점수는 잡음일 확률과 다르며 Micro-burst와 지속 잡음은 기본 미선택이야. 클릭은 높은 신뢰도의 짧은 후보에만 기본 선택을 표시해. 전체보다 긴 파일은 STFT 프레임 예산을 넘으면 명확한 오류를 반환해. 분석은 Worker에서 실행하는 편이 좋아.
 
 ## 개발 검증
 
@@ -69,6 +96,27 @@ deno run --allow-read tests/recordings.js "<Meereslied.wav과 Nachhall.wav가 �
 python -m http.server 8080 --bind 127.0.0.1
 ```
 
-로컬 서버를 연 뒤 `http://127.0.0.1:8080/tests/browser.html`에서 Worker 포함 테스트를 실행할 수 있어. Chromium 자동 검증은 Python의 `websocket-client`가 설치된 개발 환경에서 `python tests/browser_smoke.py --chrome "<Chrome 실행 파일>" --fixture "<Meereslied.wav>"`로 실행해. Python, Deno, 정적 서버는 검증에만 필요해. 엔진에는 CDN 의존성이나 네트워크 호출이 없고, `file://` 단일 파일 배포는 이후 번들링 단계야.
+로컬 서버를 연 뒤 [엔진 검증 화면](http://127.0.0.1:8080/tests/browser.html)에서 Worker 포함 테스트를 실행할 수 있어. UI 통합 검증은 Python의 `websocket-client`, Chrome, 참조 WAV 두 개가 필요해.
+
+```sh
+python tests/ui/smoke.py --chrome "<Chrome 실행 파일>" --samples "<Meereslied.wav와 Nachhall.wav 폴더>" --mode dev
+python tests/ui/smoke.py --chrome "<Chrome 실행 파일>" --samples "<Meereslied.wav와 Nachhall.wav 폴더>" --mode file
+python tests/ui/smoke.py --chrome "<Chrome 실행 파일>" --samples "<Meereslied.wav와 Nachhall.wav 폴더>" --mode pages --quick
+```
+
+`dev`는 모듈 기반 UI의 WAV와 공개 엔진 API의 직접 실행 결과를 비교해. `file`은 네트워크를 끈 Chrome 세션에서 배포 HTML을 직접 열어 확인하고, `pages`는 GitHub Pages 프로젝트처럼 URL 하위 경로에서 같은 HTML을 제공해.
+
+### 검증 결과
+
+| 실행 환경 | 결과 |
+|---|---|
+| 엔진 회귀 테스트 | 20개 통과 |
+| Chrome 개발 화면 | 실제 음원 두 개를 분석했어. Meereslied의 게인 보정 내역, 검증값, WAV SHA-256이 공개 엔진 API의 직접 실행과 일치했어. |
+| Chrome 오프라인 HTML | 분석 취소, 재시도, WAV 출력 및 형식 변경, A/B와 차분 재생, JSON·LOG 다운로드를 확인했어. 무음 WAV를 끌어 놓아 무보정으로 내보내는 검사도 통과했어. |
+| Pages 방식의 하위 경로 | 로컬 서버의 프로젝트 하위 경로에서 배포 HTML로 Meereslied의 분석부터 저장까지 확인했어. |
+
+Meereslied는 3:56.696에서 높은 음색 변화 후보가 하나 검출됐어. 최종 게인만 +2.002 dB 적용한 뒤 통합 음량은 −16.002 LUFS에서 −14.000 LUFS가 됐어. Nachhall은 −15.790 LUFS였고 높은 음색 변화 후보는 없었어.
+
+UI는 엔진의 판정·제안·계획 검증을 사용해. 출력 비트 심도를 바꿀 때는 마지막으로 처리한 PCM을 `verifyMasterExport`로 재인코딩·재검증해. A/B 음량 보정은 `comparisonGains`, 차분은 `createComparisonAudio`의 값을 사용해.
 
 소스 이식 근거와 라이선스는 [REUSE.md](REUSE.md) 및 `vendor/*-LICENSE`에 있어.

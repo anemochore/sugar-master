@@ -137,15 +137,27 @@ function mergedCount(intervals) {
 
 export async function measureWaveform(audio, options = {}) {
   const n = audio.length, rate = audio.sampleRate;
-  const threshold = gain(-0.1), clipRuns = [], channels = [];
+  const threshold = gain(-0.1), clipRuns = [], hardRuns = [], channels = [];
+  const positiveRail = audio.format?.encoding === "pcm" ? 1 - 2 ** (1 - audio.format.bitDepth) : 1;
   const blockSamples = 3 * rate, completeBlocks = Math.floor(n / blockSamples);
-  let peak = 0, longestClipRun = 0;
-  for (const ch of audio.channels) {
-    let total = 0, square = 0, start = -1, channelPeak = 0;
+  let peak = 0, longestClipRun = 0, longestHardClipRun = 0;
+  for (const [channel, ch] of audio.channels.entries()) {
+    let total = 0, square = 0, start = -1, channelPeak = 0, railStart = -1;
+    const recordRail = end => {
+      const length = end - railStart;
+      if (length >= 3) {
+        hardRuns.push([railStart, end, channel]);
+        longestHardClipRun = Math.max(longestHardClipRun, length);
+      }
+      railStart = -1;
+    };
     for (let i = 0; i < n; i++) {
       const x = ch[i], a = Math.abs(x);
       if (!Number.isFinite(x)) throw new TypeError("Non-finite PCM sample");
       total += x; square += x * x; channelPeak = Math.max(channelPeak, a);
+      if (railStart >= 0 && x !== ch[railStart]) recordRail(i);
+      if (railStart < 0 && (x === -1 || x === positiveRail)) railStart = i;
+      if (railStart >= 0 && i === n - 1) recordRail(n);
       if (a >= threshold && start < 0) start = i;
       if (start >= 0 && (a < threshold || i === n - 1)) {
         const end = a >= threshold ? i + 1 : i;
@@ -201,11 +213,15 @@ export async function measureWaveform(audio, options = {}) {
     dr: mean(channels.map(x => x.blockDynamics[i].dr).filter(Number.isFinite)),
     crestFactorDb: mean(channels.map(x => x.blockDynamics[i].crestFactorDb).filter(Number.isFinite)),
   }));
+  const hardClipEvents = mergedCount(hardRuns);
+  const hardClipExamples = hardRuns.slice(0, 5).map(([start, end, channel]) => ({
+    startSec: start / rate, endSec: end / rate, channel, samples: end - start,
+  }));
   return {
     dc, dynamicsBlocks, rmsDbfs: powerDb(mean(channels.map(c => c.acPower))), samplePeakDbfs: amplitudeDb(peak),
     dcOffsetDbfs: amplitudeDb(Math.max(...dc.map(Math.abs))), dr: mean(channels.map(c => c.dr).filter(Number.isFinite)),
     crestFactorDb: mean(channels.map(c => c.crest).filter(Number.isFinite)), rmsTimeline,
-    clipEvents: mergedCount(clipRuns), longestClipRun,
+    clipEvents: mergedCount(clipRuns), longestClipRun, hardClipEvents, longestHardClipRun, hardClipExamples,
     leadingSilenceSec: count ? first < 0 ? audio.duration : first * window / rate : null,
     trailingSilenceSec: count ? last < 0 ? audio.duration : (count - 1 - last) * window / rate : null,
   };

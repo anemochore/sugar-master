@@ -46,7 +46,9 @@ export async function analyzeNoise(audio, options = {}) {
     safeAuto: event.eligibleForAutoRepair && !impulse.candidateLimitReached,
     risk: "MUSICAL_TRANSIENT",
   }));
-  const bursts = microBurst.repairCandidates.map((event, i) => ({
+  const minimumBurstScore = 0.95;
+  const reviewable = microBurst.repairCandidates.filter(event => event.score >= minimumBurstScore);
+  const bursts = reviewable.map((event, i) => ({
     id: "burst-" + (i + 1), timeSec: event.timeSec,
     range: timeRange(audio, event.start, event.end),
     confidence: event.score, channels: event.channels, regions: event.regions,
@@ -54,6 +56,11 @@ export async function analyzeNoise(audio, options = {}) {
   }));
   return {
     clicks, bursts,
+    burstReview: {
+      minimumScore: minimumBurstScore,
+      detectedCount: microBurst.repairCandidates.length,
+      reviewCount: bursts.length,
+    },
     clicksLimited: impulse.candidateLimitReached, burstsLimited: microBurst.limitReached,
     spectral: { status: spectral.mode === "bypass" && !spectral.segmentCount ? "unavailable" : "measured",
       mode: spectral.mode, recommendedBypass: spectral.recommendedBypass, bypassReason: spectral.bypassReason,

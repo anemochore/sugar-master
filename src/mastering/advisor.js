@@ -1,7 +1,7 @@
 import { audioFingerprint, sampleRange } from "../core/audio.js";
 import { clamp, quantile } from "../core/math.js";
 import { suiteTemDetectResidualBands, TEM_HIGH_RES_FREQUENCIES } from "../../vendor/ems-residual.js";
-import { assessFeasibility, POLICY_VERSION } from "../diagnostics/findings.js";
+import { assessFeasibility, POLICY_VERSION, THRESHOLDS } from "../diagnostics/findings.js";
 import { SCHEMA_VERSION } from "../version.js";
 
 const TYPES = ["suno_original", "suno_remastered", "mastered", "unknown"];
@@ -89,14 +89,18 @@ export async function proposeMastering(audio, analysis, assessment = null, optio
   if (analysis.findings.some(f => f.id === "bass_mono_loss")) add("bass-mono", "bass_mono", all, { cutoffHz: 150 },
     { scope: "global", findingIds: ["bass_mono_loss"], reasonCodes: ["MEASURED_MONO_LOSS"], limitations: ["STEREO_IMAGE_CHANGE"] });
 
-  if (options.eqGains) {
-    for (const band of analysis.spectrum.displayBands) {
-      const amount = options.eqGains[band.id] ?? 0;
+  const bassReview = analysis.findings.some(f => f.id === "bass_balance_review");
+  for (const band of analysis.spectrum.displayBands) {
+      const recommended = band.id === "bass" && bassReview;
+      const amount = options.eqGains?.[band.id] ?? (recommended ? -1 : 0);
       if (!Number.isFinite(amount) || Math.abs(amount) > 2) throw new RangeError("EQ gain is limited to ±2 dB");
       if (amount && band.status !== "unavailable") add("eq-" + band.id, "equalizer", all,
-        { bandId: band.id, lowHz: band.lowHz, highHz: band.effectiveHighHz, gainDb: amount },
-        { scope: "global", reasonCodes: ["USER_EQ_REQUEST"], limitations: ["BELL_FILTER_SPILLS_INTO_ADJACENT_BANDS"] });
-    }
+        { bandId: band.id, lowHz: band.lowHz, highHz: band.effectiveHighHz, gainDb: amount,
+          ...(recommended ? { suggestedGainDb: -1, lowEndReliance: analysis.spectrum.lowEndReliance,
+            reviewRatio: THRESHOLDS.bassListeningReviewRatio } : {}) },
+        { scope: "global", findingIds: recommended ? ["bass_balance_review"] : [],
+          reasonCodes: [options.eqGains?.[band.id] === undefined ? "ELEVATED_LOW_END_REVIEW" : "USER_EQ_REQUEST"],
+          limitations: ["BELL_FILTER_SPILLS_INTO_ADJACENT_BANDS"] });
   }
   if (options.referenceSpectrum) {
     const actual = analysis.spectrum.referenceGrid, reference = options.referenceSpectrum;

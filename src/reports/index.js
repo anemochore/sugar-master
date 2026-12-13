@@ -28,11 +28,12 @@ function describeAnalysis(lines, title, analysis) {
     "True Peak " + value(loudness.truePeakDbtp, "dBTP") + " · Sample Peak " + value(loudness.samplePeakDbfs, "dBFS"),
     "RMS " + value(loudness.rmsDbfs, "dBFS") + " · PLR " + value(dynamics.plrDb, "dB") + " · DR " + value(dynamics.dr, "dB"),
     "스테레오 상관도 " + value(stereo.correlation, "") + " · 모노 손실 " + value(stereo.monoLossDb, "dB"),
-    "클리핑 구간 " + qc.clipEvents + "개 · DC " + value(qc.dcOffsetDbfs, "dBFS"));
+    "풀스케일 반복 " + (qc.hardClipEvents ?? "미측정") + " · -0.1 dBFS 근접 구간 " + qc.clipEvents + "개 · DC " + value(qc.dcOffsetDbfs, "dBFS"));
   for (const b of spectrum.displayBands) lines.push("  " + b.id + " " + value(b.dbfs, "dBFS"));
   for (const event of analysis.discontinuities) {
     lines.push("  " + timestamp(event.timeSec) + " " + event.types.join(", ") + " · " + value(event.rawScore, "/10") +
-      " · 검출 " + rangeText(event.detectionRange) + " · 영향 " + rangeText(event.affectedRange));
+      " · 검출 " + rangeText(event.detectionRange) + " · 영향 " + rangeText(event.affectedRange) +
+      (event.rangeSuggestion ? " · 청취 구간 제안 " + rangeText(event.rangeSuggestion.range) : ""));
   }
   for (const item of analysis.findings) lines.push("  " + item.id + " " + item.severity + " " + item.message);
 }

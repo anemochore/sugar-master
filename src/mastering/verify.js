@@ -18,7 +18,13 @@ export function compareAndVerify(before, after, appliedOperations, plan) {
     if (a[key] !== b[key]) add("failed", "TIMELINE_OR_FORMAT_CHANGED_" + key.toUpperCase());
   }
   const qcBefore = before.qc, qcAfter = after.qc;
-  if (qcAfter.clipEvents > qcBefore.clipEvents || qcAfter.longestClipRun > qcBefore.longestClipRun) add("failed", "NEW_CLIPPING");
+  const exactClipping = Number.isFinite(qcBefore.hardClipEvents) && Number.isFinite(qcAfter.hardClipEvents);
+  const countKey = exactClipping ? "hardClipEvents" : "clipEvents";
+  const runKey = exactClipping ? "longestHardClipRun" : "longestClipRun";
+  if (qcAfter[countKey] > qcBefore[countKey] || qcAfter[runKey] > qcBefore[runKey]) add("failed", "NEW_CLIPPING");
+  else if (exactClipping && (qcAfter.clipEvents > qcBefore.clipEvents || qcAfter.longestClipRun > qcBefore.longestClipRun)) {
+    add("review", "NEW_NEAR_FULL_SCALE_RUNS");
+  }
   const peak = after.loudness.truePeakDbtp, ceiling = plan.policy.truePeakCeilingDbtp;
   const peakControl = plan.operations.some(op => ["normalize", "limiter"].includes(op.type));
   const truePeakStatus = peak === null ? "noSignal" : peak <= ceiling + .01 ? "withinCeiling" : "aboveCeiling";
@@ -67,7 +73,7 @@ export function compareAndVerify(before, after, appliedOperations, plan) {
       integratedLufs: levelDelta,
       ...group("loudness", ["rmsDbfs", "samplePeakDbfs", "truePeakDbtp", "loudnessRangeLu"], .1),
       ...group("dynamics", ["crestFactorDb", "plrDb", "dr"], .1),
-      ...group("qc", ["clipEvents", "longestClipRun", "dcOffsetDbfs"], .001, -1),
+      ...group("qc", ["clipEvents", "longestClipRun", "hardClipEvents", "longestHardClipRun", "dcOffsetDbfs"], .001, -1),
       stereo: { ...group("stereo", ["width", "correlation", "balanceDb"], .01), monoLossDb: mono },
       displayBands: frequencies(before.spectrum.displayBands, after.spectrum.displayBands),
       detailedBands: frequencies(before.spectrum.bhBands, after.spectrum.bhBands),
@@ -81,18 +87,23 @@ export function extractSegment(audio, range) {
   return createAudio(audio.sampleRate, audio.channels.map(c => c.slice(start, end)), audio.format);
 }
 
+export function comparisonGains(before, after) {
+  const l = before.loudness.integratedLufs, r = after.loudness.integratedLufs;
+  const matched = Number.isFinite(l) && Number.isFinite(r);
+  const gainA = matched ? Math.min(0, r - l) : 0, gainB = matched ? Math.min(0, l - r) : 0;
+  return { gainA, gainB, loudnessMatched: matched };
+}
+
 export function createComparisonAudio(original, processed, before, after, range = null) {
   if (original.sampleRate !== processed.sampleRate || original.length !== processed.length ||
       original.numChannels !== processed.numChannels) throw new RangeError("Unaligned comparison audio");
   const a = range ? extractSegment(original, range) : original;
   const b = range ? extractSegment(processed, range) : processed;
-  const l = before.loudness.integratedLufs, r = after.loudness.integratedLufs;
-  const matched = Number.isFinite(l) && Number.isFinite(r);
-  const gainA = matched ? Math.min(0, r - l) : 0, gainB = matched ? Math.min(0, l - r) : 0;
+  const { gainA, gainB, loudnessMatched } = comparisonGains(before, after);
   const scale = (audio, change) => change === 0 ? audio : withChannels(audio, audio.channels.map(c => c.map(x => x * gain(change))));
   const diff = (first, second) => withChannels(first, first.channels.map((c, ch) => c.map((x, i) => second.channels[ch][i] - x)));
   const matchedA = scale(a, gainA), matchedB = scale(b, gainB);
   return { original: a, processed: b, matchedA, matchedB, rawDifference: diff(a, b),
-    loudnessMatchedDifference: diff(matchedA, matchedB), gainA, gainB, loudnessMatched: matched, differenceConvention: "B minus A",
+    loudnessMatchedDifference: diff(matchedA, matchedB), gainA, gainB, loudnessMatched, differenceConvention: "B minus A",
     alignment: "shared sample indices, zero inserted delay", differenceGainDb: 0 };
 }
