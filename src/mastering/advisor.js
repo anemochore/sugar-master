@@ -7,6 +7,10 @@ import { SCHEMA_VERSION } from "../version.js";
 const TYPES = ["suno_original", "suno_remastered", "mastered", "unknown"];
 const STRENGTHS = ["weak", "medium", "strong"];
 
+export function allowsCompressorProposal(sourceType) {
+  return sourceType === "suno_original";
+}
+
 export function resolvePolicy(options = {}) {
   const { sourceType = "unknown", masteringPolicy = "conservative" } = options;
   if (!TYPES.includes(sourceType) || masteringPolicy !== "conservative") throw new RangeError("Unknown mastering policy");
@@ -128,7 +132,7 @@ export async function proposeMastering(audio, analysis, assessment = null, optio
 
   const dynamics = analysis.dynamics;
   if (!constrained && !analysis.findings.some(x => x.id === "restricted_dynamics") &&
-      dynamics.dr !== null && dynamics.dr > 12 && dynamics.plrDb > 16 && policy.sourceType === "suno_original") {
+      dynamics.dr !== null && dynamics.dr > 12 && dynamics.plrDb > 16 && allowsCompressorProposal(policy.sourceType)) {
     add("compressor", "compressor", all, {}, { scope: "global", reasonCodes: ["HIGH_CREST_AND_PLR_REVIEW"],
       limitations: ["TRANSIENT_AND_DYNAMICS_CHANGE"] });
   }

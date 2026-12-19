@@ -1,4 +1,7 @@
-import { resolvePolicy } from "../mastering/advisor.js";
+import {
+  allowsCompressorProposal,
+  resolvePolicy,
+} from "../mastering/advisor.js";
 import { validatePlan } from "../mastering/plan.js";
 import { createReport, formatJson, formatLog } from "../reports/index.js";
 import {
@@ -22,6 +25,12 @@ import {
   timeline,
   workspace,
 } from "./views.js";
+import { ALGORITHM_VERSION, SCHEMA_VERSION } from "../version.js";
+import {
+  cacheAnalysis,
+  canCacheAnalysis,
+  readCachedAnalysis,
+} from "./analysis-cache.js";
 import { openEngine } from "./engine-adapter.js";
 import { setupPlayer } from "./player.js";
 
@@ -49,7 +58,7 @@ const stageNames = {
   verification: "출력 검증",
   limiter: "피크 제어",
 };
-let engine, job;
+let engine, job, taskType;
 const state = {
   source: "",
   bands: "four",
@@ -171,6 +180,7 @@ async function task(label, type, payload, commit, onError) {
   if (state.busy) return;
   const controller = new AbortController();
   job = controller;
+  taskType = type;
   state.busy = true;
   showError();
   $("progress").removeAttribute("value");
@@ -186,7 +196,7 @@ async function task(label, type, payload, commit, onError) {
         } else $("progress").removeAttribute("value");
       },
     });
-    commit(result);
+    await commit(result);
     $("task-status").textContent = label + " 완료";
     return result;
   } catch (error) {
@@ -196,6 +206,7 @@ async function task(label, type, payload, commit, onError) {
     if (!cancelled) showError(error.message || String(error));
   } finally {
     job = undefined;
+    taskType = undefined;
     state.busy = false;
     render();
   }
@@ -370,6 +381,7 @@ async function loadFile(file) {
   state.file = undefined;
   state.meta = undefined;
   state.source = "";
+  showCacheStatus();
   player.original();
   await task("WAV 읽기", "load", { file }, (meta) => {
     state.file = file;
@@ -379,11 +391,94 @@ async function loadFile(file) {
 }
 async function analyze() {
   if (!state.file || !state.source || state.busy) return;
-  await task("음원 분석", "analyze", { policy: policy() }, (result) => {
+  await task("음원 분석", "analyze", { policy: policy() }, async (result) => {
     state.before = result.before;
     setProposal(result);
     state.revision++;
+    if (canCacheAnalysis) {
+      const { source, goal, target, ceiling, width, allowLimit, eq, ranges } =
+        state;
+      try {
+        await cacheAnalysis({
+          file: state.file,
+          before: state.before,
+          settings: {
+            source,
+            goal,
+            target,
+            ceiling,
+            width,
+            allowLimit,
+            eq,
+            ranges,
+          },
+        });
+        showCacheStatus(
+          "이 분석을 브라우저에 저장했어. ?resume=1로 다시 열 수 있어.",
+        );
+      } catch {
+        showCacheStatus("분석을 브라우저에 저장하지 못했어.");
+      }
+    }
   });
+}
+
+function showCacheStatus(message = "") {
+  const status = $("cache-status");
+  status.textContent = message;
+  status.hidden = !message;
+}
+
+async function resumeAnalysis() {
+  if (
+    !canCacheAnalysis ||
+    new URLSearchParams(location.search).get("resume") !== "1"
+  ) return;
+  let cached;
+  try {
+    cached = await readCachedAnalysis();
+  } catch {
+    showCacheStatus("브라우저에 저장된 분석을 읽을 수 없어.");
+    return;
+  }
+  if (state.file || state.busy) return;
+  if (!cached) {
+    showCacheStatus(
+      "저장된 분석이 없어. WAV를 열고 분석하면 이후에 복원할 수 있어.",
+    );
+    return;
+  }
+  if (
+    cached.before.schemaVersion !== SCHEMA_VERSION ||
+    cached.before.algorithmVersion !== ALGORITHM_VERSION
+  ) {
+    await loadFile(cached.file);
+    if (state.file) {
+      state.source = cached.settings.source;
+      showCacheStatus(
+        "분석 엔진 버전이 달라졌어. 이 WAV를 다시 분석하면 새 결과를 저장해.",
+      );
+      render();
+    }
+    return;
+  }
+
+  const originalSettings = Object.fromEntries(
+    Object.keys(cached.settings).map((key) => [key, state[key]]),
+  );
+  Object.assign(state, cached.settings);
+  await task("저장된 분석 복원", "restore", {
+    file: cached.file,
+    before: cached.before,
+    policy: policy(),
+  }, (result) => {
+    state.file = cached.file;
+    state.meta = result.meta;
+    state.before = result.before;
+    setProposal(result);
+    state.revision++;
+    player.original(state.file, state.meta);
+  }, () => Object.assign(state, originalSettings));
 }
 function downloadResult(result, revision, run) {
   if (!result.wav) {
@@ -655,6 +750,10 @@ function reportDialog() {
 }
 function render() {
   const { busy, meta, file, before, result } = state;
+  $("main").classList.toggle(
+    "analysis-pending",
+    !before || taskType === "analyze",
+  );
   $("file-label").hidden = !meta;
   $("file-name").textContent = file?.name ?? "";
   $("file-meta").textContent = meta
@@ -669,12 +768,22 @@ function render() {
   $("cancel").hidden = !busy;
   $("cancel").disabled = job?.signal.aborted ?? true;
   $("progress-wrap").hidden = !busy;
-  const target = state.source ? resolvePolicy(policy()).targetLufs : null;
-  $("target-summary").textContent = !state.source
+  const currentPolicy = state.source ? resolvePolicy(policy()) : null;
+  const target = currentPolicy?.targetLufs;
+  $("target-summary").textContent = !currentPolicy
     ? "—"
     : target == null
     ? "원본 유지"
     : num(target, "LUFS", 1);
+  $("strength-summary").textContent = currentPolicy
+    ? strengths[currentPolicy.strengthCap]
+    : "—";
+  $("compressor-summary").textContent = !currentPolicy
+    ? "—"
+    : allowsCompressorProposal(currentPolicy.sourceType)
+    ? "분석 결과에 따라 제안"
+    : "제안 없음";
+  $("source-history-summary").hidden = currentPolicy?.sourceType !== "unknown";
   $("plan-section").hidden = !before;
   const planned = state.plan?.operations ?? [];
   const locals = planned.filter((op) => op.scope === "local").length;
@@ -802,3 +911,4 @@ $("copy-log").onclick = async () => {
   }
 };
 render();
+resumeAnalysis();

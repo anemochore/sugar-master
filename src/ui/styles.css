@@ -209,9 +209,15 @@ main {
 }
 .input-actions {
   display: flex;
-  gap: 18px;
+  flex-wrap: wrap;
+  gap: 10px 18px;
   align-items: end;
   margin-top: 12px;
+}
+.policy-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
 }
 .input-actions label,
 .target-summary,
@@ -349,6 +355,11 @@ input[type="checkbox"] {
 }
 .workspace {
   overflow: hidden;
+}
+.analysis-pending .workspace,
+.analysis-pending #downloads {
+  opacity: 0.5;
+  filter: saturate(0.5);
 }
 .workspace-head, .pair {
   display: grid;

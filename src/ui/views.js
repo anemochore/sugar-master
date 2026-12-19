@@ -291,7 +291,10 @@ function renderGroups(state, api) {
     header(
       "01",
       "주파수 밸런스",
-      field("대역 보기", pick(views, state.bands, api.bands, false, "bands")),
+      field(
+        "대역 보기",
+        pick(views, state.bands, api.bands, disabled, "bands"),
+      ),
     ),
   );
   if (!b) out.push(row(empty(), note("±2 dB 수동 EQ")));
@@ -319,7 +322,9 @@ function renderGroups(state, api) {
     }
     out.push(
       row(
-        note("기준 스펙트럼 미지정 · 균형 판단 보류"),
+        state.bands === "detail" ? null : note(
+          "비중은 이 곡의 가청 대역 에너지에서 각 대역이 차지하는 비율이야.",
+        ),
         note("곡 전체 EQ · 대역별 청취 제안이 있으면 해당 행에 표시돼."),
       ),
     );
@@ -439,7 +444,7 @@ function renderGroups(state, api) {
       "국소 레벨 변동",
       b
         ? field(
-          "분석 강도",
+          "미리보기 강도",
           pick(strengths, state.curve, api.curve, false, "curve"),
         )
         : null,
@@ -448,11 +453,20 @@ function renderGroups(state, api) {
   if (!b) out.push(row(empty(), noProposal()));
   else {
     const curve = b.leveler.curves[state.curve];
+    const segments = b.leveler.segments[state.curve] ?? [];
+    const totalDuration = segments.reduce(
+      (total, segment) => total + segment.durationSec,
+      0,
+    );
     out.push(
       row(
         info(
           "레벨러 분석",
-          note((b.leveler.segments[state.curve]?.length ?? 0) + "개 분석 구간"),
+          note(
+            "게인 조절 구간 " + segments.length + "개 · 총 " +
+              time(totalDuration, 1),
+          ),
+          note("같은 방향으로 이어지는 조절은 한 구간으로 묶어."),
           drawLine(
             b.leveler.envelopeDb,
             "curve-canvas",
@@ -641,7 +655,9 @@ function renderGroups(state, api) {
             ),
           )
           : noProposal(),
-        note("−14 LUFS는 선택할 수 있는 목표값이야."),
+        note(
+          "Suno에서 만들었고 리마스터하지 않은 곡은 기본 목표 음량으로 −14 LUFS를 권장해.",
+        ),
         check("리미팅 제안 허용", state.allowLimit, api.allowLimit, {
           disabled,
           "data-key": "allowLimit",
@@ -806,7 +822,7 @@ export function assessment(state) {
     $("assessment").removeAttribute("data-status");
     $("assessment-title").textContent = "종합 판정";
     $("assessment-summary").textContent =
-      "WAV를 불러와 분석을 시작하면 음량, 음색, 보정 가능성을 확인할 수 있어.";
+      "WAV를 불러와 분석을 시작하면 아래에서 음량, 음색, 보정 가능성을 확인할 수 있어.";
     $("assessment-reasons").replaceChildren();
     return;
   }

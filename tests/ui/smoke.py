@@ -112,10 +112,28 @@ def run(client, samples, downloads, dev, quick):
     client.file(samples / "Meereslied.wav")
     client.wait("!$id('source-type').disabled && /Meereslied/.test($id('file-name').textContent)", "WAV load")
     assert client.js("$id('source-type').value==='' && $id('analyze').disabled")
-    assert client.js("$id('source-type').querySelector('[value=mastered]').textContent==='전문 마스터링을 거친 음원'")
     client.click("analyze")
     assert client.js("$id('plan-section').hidden")
-    client.change("#source-type", "unknown")
+    if dev or client.js("!!$id('strength-summary')"):
+        options = client.js("Array.from($id('source-type').options, option => [option.value, option.textContent.trim()])")
+        assert options == [
+            ["", "음원 유형 선택"],
+            ["suno_original", "Suno에서 만들었고 리마스터하지 않은 곡"],
+            ["mastered", "Suno든 어디든 이미 리마스터링을 거친 곡"],
+            ["unknown", "유형을 모르겠어"],
+        ]
+        for source, target, strength, compressor, history_hidden in [
+            ("suno_original", "-14.0 LUFS", "중", "분석 결과에 따라 제안", True),
+            ("mastered", "원본 유지", "약", "제안 없음", True),
+            ("unknown", "원본 유지", "약", "제안 없음", False),
+        ]:
+            client.change("#source-type", source)
+            assert client.js("""[
+                $id('target-summary').textContent, $id('strength-summary').textContent,
+                $id('compressor-summary').textContent, $id('source-history-summary').hidden
+            ]""") == [target, strength, compressor, history_hidden]
+    else:
+        client.change("#source-type", "unknown")
     assert client.js("!$id('analyze').disabled")
     client.click("analyze")
     client.click("cancel")

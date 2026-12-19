@@ -78,7 +78,7 @@ globalThis.addEventListener(
     active = { id, controller };
     try {
       let result;
-      if (type === "load") {
+      if (type === "load" || type === "restore") {
         input =
           before =
           lastGood =
@@ -92,6 +92,14 @@ globalThis.addEventListener(
           ...input.format,
           waveform: peaks(input),
         };
+        if (type === "restore") {
+          before = payload.before;
+          result = {
+            meta: result,
+            before,
+            ...await makeProposal(payload.policy),
+          };
+        }
       } else if (type === "analyze") {
         before = await analyze(input, { ...ctx, includeTransitions: true });
         result = { before, ...await makeProposal(payload.policy) };

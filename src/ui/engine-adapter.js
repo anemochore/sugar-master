@@ -2,11 +2,14 @@ export function openEngine() {
   const embedded = globalThis.SUGAR_WORKER_SOURCE;
   const blobUrl = embedded &&
     URL.createObjectURL(new Blob([embedded], { type: "text/javascript" }));
-  const worker = blobUrl
-    ? new Worker(blobUrl)
-    : new Worker(new URL("./engine-bridge.js", import.meta.url), {
-      type: "module",
-    });
+  let worker;
+  if (blobUrl) {
+    worker = new Worker(blobUrl);
+  } else {
+    const workerUrl = new URL("./engine-bridge.js", import.meta.url);
+    workerUrl.searchParams.set("page", String(performance.timeOrigin));
+    worker = new Worker(workerUrl, { type: "module" });
+  }
   let pending, next = 0;
 
   function finish(error, data) {
