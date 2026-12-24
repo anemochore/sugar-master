@@ -25,5 +25,8 @@ async function withCache(mode, operation) {
 export const readCachedAnalysis = () =>
   withCache("readonly", (store) => store.get("latest"));
 
-export const cacheAnalysis = (record) =>
-  withCache("readwrite", (store) => store.put(record, "latest"));
+export async function cacheAnalysis(record) {
+  await withCache("readwrite", (store) => store.put(record, "latest"));
+  const { file, ...analysis } = record;
+  return file.size + new Blob([JSON.stringify(analysis)]).size;
+}

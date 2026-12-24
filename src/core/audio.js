@@ -1,3 +1,5 @@
+import { nextFrame } from "../../vendor/ems-support.js";
+
 export function createAudio(sampleRate, channels, format = null) {
   if (!Number.isInteger(sampleRate) || sampleRate < 1 || sampleRate > 4294967295) {
     throw new RangeError("Invalid sample rate");
@@ -65,6 +67,6 @@ export function checkpoint({ signal, onProgress } = {}, stage = "", fraction = 0
 
 export async function cooperate(options, stage, fraction) {
   checkpoint(options, stage, fraction);
-  await new Promise(resolve => setTimeout(resolve, 0));
+  await nextFrame();
   checkpoint({ signal: options?.signal });
 }

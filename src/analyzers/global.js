@@ -1,3 +1,4 @@
+import { analyzePersistentPeaks } from "./balance.js";
 import { audioFingerprint, checkpoint } from "../core/audio.js";
 import { loudness, measureStereo, measureWaveform, truePeak } from "../core/meters.js";
 import { amplitudeDb } from "../core/math.js";
@@ -37,7 +38,8 @@ export async function analyzeGlobal(audio, options = {}) {
           amplitudeDb(peaks[i]) - level.shortTerm[i * 3].lufs : null,
       })),
     },
-    spectrum, stereo: { ...spatial, bands: stereoBands },
+    spectrum: { ...spectrum, eqPeakReviews: analyzePersistentPeaks(shared, spectrum.displayBands) },
+    stereo: { ...spatial, bands: stereoBands },
     qc: { dc, dcOffsetDbfs, clipEvents, longestClipRun, hardClipEvents, longestHardClipRun, hardClipExamples,
       leadingSilenceSec, trailingSilenceSec },
     pitch: { status: "unavailable", reason: "notImplemented" },

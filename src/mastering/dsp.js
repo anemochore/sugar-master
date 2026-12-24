@@ -8,7 +8,7 @@ import {
   analyzeAdaptiveDenoiseSpectral, denoiseHermiteProposal, denoiseMicroBurstProposal,
   renderAdaptiveDenoiseSpectral,
 } from "../../vendor/ems-repair.js";
-import { noiseDefaults, progressFor, screenSpectralProfile } from "../analyzers/noise.js";
+import { burstRepairSettings, noiseDefaults, progressFor, screenSpectralProfile } from "../analyzers/noise.js";
 
 export const STRENGTH = { weak: .5, medium: .75, strong: 1 };
 const EPSILON = 1e-12;
@@ -112,10 +112,7 @@ export function applyClick(audio, channels, op) {
 
 export function applyBurst(audio, channels, op) {
   const { start, end } = sampleRange(audio, op.range);
-  const defaults = noiseDefaults().microBurstRepair;
-  const reductionDb = 4.5 * STRENGTH[op.strength];
-  const settings = { ...defaults, maxReductionDb: reductionDb, tailReductionDb: reductionDb,
-    localizedSpectralMaxReductionDb: Math.min(reductionDb, 3) };
+  const settings = burstRepairSettings(op.strength);
   const details = [], rejected = [];
   for (const region of op.parameters.regions) {
     const channel = channels[region.channel];
@@ -131,7 +128,7 @@ export function applyBurst(audio, channels, op) {
     details.push({ channel: region.channel, ...timeRange(audio, from, to), startSample: from, endSample: to,
       rampSamples: fade, renderedMaxReductionDb: result.maxReductionDb });
   }
-  return details.length ? { applied: true, rejected, regions: details, requestedMaxReductionDb: reductionDb,
+  return details.length ? { applied: true, rejected, regions: details, requestedMaxReductionDb: settings.maxReductionDb,
     actualRange: timeRange(audio, Math.min(...details.map(d => d.startSample)), Math.max(...details.map(d => d.endSample))) } :
     { applied: false, reason: rejected[0] ?? "NO_SAFE_BURST_REPAIR" };
 }

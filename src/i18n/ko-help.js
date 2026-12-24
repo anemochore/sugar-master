@@ -1,0 +1,89 @@
+export function sectionHelp(
+  { THRESHOLDS, EQ_PEAK_REVIEW, BASS_REVIEW_GAIN_DB, signed },
+) {
+  const sectionSources = {
+    "frequency": [
+      "Bounce House의 7대역 경계와 EMS의 FFT를 써서 대역별 에너지를 계산해.",
+      "모노로 합친 신호에서 120 Hz 미만 에너지 비중이 " +
+      (THRESHOLDS.bassListeningReviewRatio * 100) +
+      "%를 넘으면 저역 EQ −" + Math.abs(BASS_REVIEW_GAIN_DB) +
+      " dB를 비교 청취용으로 제안해.",
+      "중저역부터 고역까지는 " + EQ_PEAK_REVIEW.windowSec +
+      "초씩 비교해. 소리가 있는 구간이 " + EQ_PEAK_REVIEW.minimumWindows +
+      "개 이상이고 그중 " + (EQ_PEAK_REVIEW.minimumWindowShare * 100) +
+      "% 이상에서 같은 좁은 대역이 양옆보다 " +
+      EQ_PEAK_REVIEW.minimumProminenceDb +
+      " dB 이상 두드러지면, 중심 주파수에 " +
+      signed(EQ_PEAK_REVIEW.suggestedGainDb, "dB") +
+      " 컷을 비교 청취용으로 제안해. 4대역 보기에서 ±2 dB 수동 EQ도 쓸 수 있어.",
+    ].join("\n\n"),
+    "noise": [
+      "디클릭 / EMS의 클릭 검출과 복원을 사용해. 검토 목록 기준은 0.65에서 0.80으로 올렸어. 자동 선택은 0.80 이상이고 48 kHz 기준 길이가 16샘플 이하이며 검출 한도에 도달하지 않았을 때만 해. 선택한 채널의 짧은 파형을 주변 샘플로 이어 줘.",
+      "마이크로 버스트 / 앞뒤 12 ms보다 빠른 파형 변화의 에너지와 비중이 각각 6 dB와 4 dB 이상 커지고 EMS 점수가 0.95 이상이면 후보야. 점수가 0.70 이상 0.95 미만이면 12 dB와 6 dB 이상 커져야 해. EMS의 타격음 보호를 통과하면 그 구간의 짧은 잡음을 줄일 수 있어.",
+      "지속 잡음 / EMS의 추정 신뢰도가 0.18 이상이고 전체 점수 0.20 또는 구간 최고 0.32를 충족해야 해. 잔류 레벨, 평탄도, 대역 점수 기준을 만족하는 구간이 전체의 20% 이상이면서 최소 2개면 곡 전체에 잡음 완화를 제안해. 실측값과 세부 기준은 지속 잡음 행에 나와.",
+    ].join("\n\n"),
+    "subsonic": [
+      "초저역 필터는 20 Hz 미만 레벨이 −42 dBFS를 넘고, 20–60 Hz 레벨보다 " +
+      Math.abs(THRESHOLDS.subsonicToBassDb) +
+      " dB 낮은 값도 넘을 때 제안해.",
+      "선택하면 곡 전체에 EMS의 하이패스 필터를 적용해. 차단 주파수는 약 20 Hz부터 시작하고, 초저역이 상대적으로 강할수록 높아져. 강도별 최대값은 약 25 Hz / 중 27.5 Hz / 강 30 Hz야.",
+    ].join("\n\n"),
+    "leveler": [
+      "미리보기 / EMS의 게인 곡선에서 입력 레벨이 −48 dB 이상이고 조절량이 0.5 dB 이상인 지점을 같은 방향끼리 묶어. 약 0.25초 이상인 구간을 세고, 1~3단계에서 약부터 강까지의 곡선을 볼 수 있어.",
+      "보정 후보 / 안정적인 앞뒤 0.75초 구간의 레벨 차이가 2 dB 이하이고, 가운데가 양쪽보다 모두 3 dB 이상 높거나 낮으면 후보야. 큰 음색 변화와 겹치는 구간은 국소 음색 변화 섹션에서 확인할 수 있어.",
+      "보정 / 3단계 구간과 적용 가능한 곡선이 겹치면, 선택한 구간의 돌출은 낮추고 꺼진 곳은 올릴 수 있어. 리마스터하지 않은 Suno 곡은 약과 중, 나머지 유형은 약까지 적용할 수 있어. 실제 강도는 후보에서 따로 골라.",
+    ].join("\n\n"),
+    "local-tone": [
+      "접합부 앞뒤를 비교해. 다른 대역의 소리가 남아 있는 상태에서 넓은 주파수 범위가 크게 바뀔수록 점수(0~10점)가 높아져. 5점 이상은 우선 검토 후보야.",
+      "변화 이후에도 대상 대역이 −62 dBFS보다 크게 남아 있으면, 선택한 구간의 음색 차이를 국소 EQ로 줄일 수 있어. 게인 한도는 강도 옆 안내에서 확인할 수 있어.",
+    ].join("\n\n"),
+    "dynamics": [
+      "DR은 Bounce House의 3초 구간 측정 방식을 참고했어. 피크와 RMS 차이(크레스트 팩터)는 일반적인 신호 레벨 대비 피크의 크기야.",
+      "리마스터하지 않은 Suno 곡에서 DR이 12 dB를 넘고 PLR도 16 dB를 넘으면 EMS 계산을 사용하는 컴프레서로 큰 피크를 줄일 수 있어. 원본 수정 권장 판정이면 원본 확인이 우선이야.",
+      "DR이 " + THRESHOLDS.heavyCompressionDr +
+      " dB 미만이고 PLR도 7 dB 미만이면 이미 다이내믹스가 작다고 판단해.",
+    ].join("\n\n"),
+    "stereo": [
+      "Bounce House의 상관도, 스테레오 폭, 모노 합산 손실 정의를 참고했어. 20–200 Hz를 모노로 합칠 때 " +
+      Math.abs(THRESHOLDS.stereoBassLossDb) +
+      " dB 이상 줄어들면 150 Hz 아래의 좌우 차이를 줄이는 저역 모노 보정을 제안해.",
+      "스테레오 폭은 0.80~1.20배로 직접 조절할 수 있어. 1.00은 원본 폭이야.",
+    ].join("\n\n"),
+    "loudness": [
+      "곡 전체 게인 / ITU-R BS.1770 음량과 Bounce House 방식을 참고한 True Peak를 측정해. 목표 LUFS에 맞추거나 True Peak가 상한을 넘을 때 줄일 수 있어. 예상 게인 변화가 0.1 dB 이상이면 제안하고, 피크 상한 안에서 가능한 만큼만 조절해.",
+      "리미터 / 리미팅 제안 허용을 켰고 적용 가능한 게인이 목표에 필요한 값보다 0.1 dB 넘게 부족하면 최대 1 dB의 피크 감쇠를 제안해. 원본 수정 권장이나 다이내믹스 제한 판정이 있으면 그쪽 확인이 우선이야.",
+      "클리핑 / 풀스케일에 붙어 평평해진 구간이 " +
+      THRESHOLDS.clipRunSevereMs + " ms 이상이거나 곡 전체에 " +
+      THRESHOLDS.repeatedClipEvents +
+      "개 이상이면 원본 수정을 권장해. 게인으로 이미 잘린 파형을 복원할 수 없어.",
+    ].join("\n\n"),
+    extra:
+      "주파수 특성, 대역별 스테레오, 시간대별 다이내믹스와 무음, DC, 클리핑의 세부 측정값을 확인하는 곳이야. 실제 보정 제안과 적용 설정은 각 번호의 섹션에 있어.",
+  };
+  const localEqStrengthHelp = [
+    "접합부 전후의 대역 레벨 차이에서 전체 음량 변화를 빼고, 남은 차이의 25%를 반대 방향으로 보정해.",
+    "EQ 게인 한도 / 약 ±1.0 dB / 중 ±1.5 dB / 강 ±2.0 dB. 예를 들어 계산값이 +0.7 dB면 약과 중 모두 +0.7 dB를 적용해. 강도를 바꿔도 보정 구간과 EQ 중심 주파수는 그대로야.",
+    "벨 EQ의 필터 계수 계산은 EMS에서 가져왔어. 보정 대역 선택, 게인 제한, 보정 구간 양끝의 부드러운 전환은 Sugar Master에서 정해.",
+  ].join("\n\n");
+  const assessmentDescriptions = {
+    source_revision_recommended: "풀스케일에 붙어 평평해진 구간이 하나라도 " +
+      THRESHOLDS.clipRunSevereMs +
+      " ms 이상이거나, 길이와 관계없이 곡 전체에 " +
+      THRESHOLDS.repeatedClipEvents +
+      "개 이상이면 떠.",
+    limited_improvement: "더 짧고 적은 풀스케일 클리핑이 있거나, DR이 " +
+      THRESHOLDS.heavyCompressionDr +
+      " dB 미만이고 PLR도 7 dB 미만이면 떠. 20–200 Hz 모노 합산 손실이 " +
+      Math.abs(THRESHOLDS.stereoBassLossDb) +
+      " dB 이상이거나, 높은 이상치로 분류된 국소 음색 변화의 점수가 " +
+      THRESHOLDS.severeDiscontinuity +
+      " 이상일 때도 해당돼.",
+    mastering_recommended:
+      "검출 후보 한도에 도달하지 않았고 신뢰도 0.80 이상, 길이 48 kHz 기준 16샘플 이하인 클릭이 있으면 떠. 20 Hz 미만 레벨이 −42 dBFS와 20–60 Hz 레벨보다 " +
+      Math.abs(THRESHOLDS.subsonicToBassDb) +
+      " dB 낮은 값 둘 다를 넘으면 떠.",
+    good:
+      "위 조건이 모두 해당되지 않으면 떠. 저역 컷 청취 제안이나 마이크로 버스트처럼 듣고 확인할 후보는 있을 수 있어.",
+  };
+  return { sectionSources, assessmentDescriptions, localEqStrengthHelp };
+}

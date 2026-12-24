@@ -1,3 +1,4 @@
+import { ui } from "../i18n/index.js";
 import { $, interval, time } from "./dom.js";
 
 export function setupPlayer(requestDifference, notify) {
@@ -29,7 +30,7 @@ export function setupPlayer(requestDifference, notify) {
     updateMini();
   }, { threshold: [.8] }).observe(full.querySelector(".player"));
   function playLabels() {
-    const label = audio.paused ? "재생" : "일시 정지";
+    const label = audio.paused ? ui.play : ui.pause;
     $("play").textContent = label;
     $("mini-play").textContent = label;
   }
@@ -47,7 +48,7 @@ export function setupPlayer(requestDifference, notify) {
   };
   function show(position = now()) {
     seek.value = position;
-    const text = time(position, 1) + " · " + time(duration);
+    const text = time(position, 1) + " / " + time(duration);
     $("position").value = text;
     $("mini-position").value = text;
     document.querySelectorAll(".playhead").forEach((x) =>
@@ -73,15 +74,15 @@ export function setupPlayer(requestDifference, notify) {
     match.disabled = !files.b || !gains.loudnessMatched || busy;
     $("diff-hint").hidden = mode !== "diff";
     $("play-info").textContent = {
-      a: "원본 A",
-      b: "마스터 B",
+      a: ui.originalA,
+      b: ui.masterB,
       diff: match.checked && gains.loudnessMatched
-        ? "B − A · 동일 음량 차분"
-        : "B − A · 원시 차분",
+        ? ui.matchedDiff
+        : ui.rawDiff,
     }[mode] +
-      (files.b && !gains.loudnessMatched ? " · 음량 일치 불가" : "");
+      (files.b && !gains.loudnessMatched ? ui.noMatch : "");
     $("mini-mode").textContent = $("play-info").textContent;
-    $("listen-range").textContent = range ? "청취 범위 " + interval(range) : "";
+    $("listen-range").textContent = range ? ui.listenRange(interval(range)) : "";
     $("clear-range").hidden = !range;
     volume();
     show();
@@ -94,7 +95,7 @@ export function setupPlayer(requestDifference, notify) {
     try {
       await audio.play();
     } catch (e) {
-      if (e.name !== "AbortError") notify("재생 실패 · " + e.message);
+      if (e.name !== "AbortError") notify(ui.playFailed(e.message));
     }
   }
   async function select(key, position = now(), resume = !audio.paused) {

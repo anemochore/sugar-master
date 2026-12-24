@@ -123,16 +123,12 @@ export async function measureSpectrum(audio, config, options = {}) {
     const shape = descriptors(p, audibleFrom, audibleTo, increment);
     if (shape) { shape.forEach((value, i) => descriptorsSum[i] += value); descriptorsCount++; }
     low += monoBass; monoSum += monoAll;
-    const noiseFrom = Math.min(audibleTo, Math.ceil(3500 / increment));
-    const noise = descriptors(p, noiseFrom, audibleTo, increment);
     frames.push({
       time: (start + size / 2) / rate,
       bands: octaveIdx.map(([from, to]) => sumRange(p, from, to)),
       display: displayIdx.map(([from, to]) => sumRange(p, from, to)),
       level: sumRange(p, audibleFrom, audibleTo),
       spatial: localStereo ? [localStereo.width, localStereo.balanceDb, localStereo.correlation] : [null, null, null],
-      highPower: sumRange(p, noiseFrom, audibleTo),
-      highFlatness: noise?.[3] ?? null,
     });
     if (frame % 32 === 0) await cooperate(options, "spectrum", frame / count);
   }

@@ -1,3 +1,4 @@
+import { ui } from "../i18n/index.js";
 export function openEngine() {
   const embedded = globalThis.SUGAR_WORKER_SOURCE;
   const blobUrl = embedded &&
@@ -27,7 +28,7 @@ export function openEngine() {
     else if (kind === "result") {
       finish(
         pending.signal?.aborted
-          ? new DOMException("취소됨", "AbortError")
+          ? new DOMException(ui.aborted, "AbortError")
           : null,
         data,
       );
@@ -35,19 +36,19 @@ export function openEngine() {
   });
   worker.addEventListener(
     "error",
-    (event) => finish(new Error(event.message || "오디오 Worker 실행 실패")),
+    (event) => finish(new Error(event.message || ui.workerFailed)),
   );
   return {
     request(type, payload, { signal, progress } = {}) {
       if (pending) {
-        return Promise.reject(new Error("오디오 작업이 이미 진행 중이야."));
+        return Promise.reject(new Error(ui.busy));
       }
       return new Promise((resolve, reject) => {
         const id = ++next;
         const cancel = () => worker.postMessage({ id, type: "cancel" });
         pending = { id, resolve, reject, signal, progress, cancel };
         if (signal?.aborted) {
-          return finish(new DOMException("취소됨", "AbortError"));
+          return finish(new DOMException(ui.aborted, "AbortError"));
         }
         signal?.addEventListener("abort", cancel, { once: true });
         try {
@@ -60,7 +61,7 @@ export function openEngine() {
     close() {
       worker.terminate();
       if (blobUrl) URL.revokeObjectURL(blobUrl);
-      finish(new DOMException("취소됨", "AbortError"));
+      finish(new DOMException(ui.aborted, "AbortError"));
     },
   };
 }

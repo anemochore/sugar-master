@@ -1,3 +1,4 @@
+import { ui } from "../i18n/index.js";
 import {
   analyze,
   applyMastering,
@@ -67,7 +68,7 @@ globalThis.addEventListener(
     if (active) {
       return send("error", {
         name: "InvalidStateError",
-        message: "오디오 작업을 진행 중이야.",
+        message: ui.busy,
       });
     }
     const controller = new AbortController();
@@ -116,10 +117,10 @@ globalThis.addEventListener(
           ctx,
         );
       } else if (type === "reencode") {
-        if (!lastGood) throw new Error("다시 인코딩할 보정 결과가 없어.");
+        if (!lastGood) throw new Error(ui.noRender);
         result = await exportResult(lastGood, payload.outputOptions, ctx);
       } else if (type === "difference") {
-        if (!lastGood) throw new Error("비교할 마스터가 없어.");
+        if (!lastGood) throw new Error(ui.noComparison);
         const compare = createComparisonAudio(
           input,
           lastGood.audio,
@@ -134,10 +135,10 @@ globalThis.addEventListener(
           blob: encodeWav(audio, { bitDepth: 32 }).blob,
           durationSec: audio.duration,
         };
-      } else throw new TypeError("지원하지 않는 Worker 작업");
+      } else throw new TypeError(ui.unsupported);
       if (controller.signal.aborted) {
         throw new DOMException(
-          "작업이 취소됐어.",
+          ui.abortMessage,
           "AbortError",
         );
       }

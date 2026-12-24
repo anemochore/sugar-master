@@ -34,17 +34,52 @@ function summarizeCurve(audio, times, curve, envelope, hop) {
   return result;
 }
 
+export function levelerCandidateEvidence(leveler, segment, discontinuities) {
+  const { startSec, endSec } = segment.range;
+  const contextSec = .75, gapSec = .125, spectralGuardSec = .25;
+  const overlapsSpectralChange = discontinuities.some(event => {
+    if (event.anomalyLevel !== "high") return false;
+    const affected = event.affectedRange ?? event.rangeSuggestion?.range;
+    const changeStart = Math.min(event.timeSec - spectralGuardSec, affected?.startSec ?? event.timeSec);
+    const changeEnd = Math.max(event.timeSec + spectralGuardSec, affected?.endSec ?? event.timeSec);
+    return startSec < changeEnd && endSec > changeStart;
+  });
+  if (overlapsSpectralChange) return null;
+
+  const { envelopeDb, hopSec } = leveler;
+  const firstFrame = seconds => Math.ceil(seconds / hopSec - 1e-9);
+  const from = firstFrame(startSec - gapSec - contextSec);
+  const to = firstFrame(endSec + gapSec + contextSec);
+  if (from < 0 || to > envelopeDb.length) return null;
+
+  const left = envelopeDb.slice(from, firstFrame(startSec - gapSec));
+  const right = envelopeDb.slice(firstFrame(endSec + gapSec), to);
+  const beforeDb = quantile(left, .5), afterDb = quantile(right, .5);
+  const insideDb = quantile(envelopeDb.slice(firstFrame(startSec), firstFrame(endSec)), .5);
+  const spread = values => quantile(values, .75) - quantile(values, .25);
+  if (beforeDb === null || afterDb === null || insideDb === null ||
+      Math.min(beforeDb, afterDb) < -48 || Math.abs(beforeDb - afterDb) > 2 ||
+      Math.max(spread(left), spread(right)) > 2.5) return null;
+
+  const correctionDirection = Math.sign(segment.averageGainDb);
+  const contrastDb = Math.min(
+    correctionDirection * (beforeDb - insideDb),
+    correctionDirection * (afterDb - insideDb),
+  );
+  return contrastDb >= 3 ? { beforeDb, insideDb, afterDb, contrastDb } : null;
+}
+
 export async function analyzeLeveler(audio, options = {}) {
   const frames = await analyzeEnvelope(audio, WINDOW, value => checkpoint(options, "envelope", value));
   const active = frames.envDb.filter(x => x > -48);
   const targetDb = quantile(active, .5);
   const base = { ...WINDOW, targetDb };
   const rawGainDb = frames.envDb.map(db => targetDb === null ? 0 : clamp(targetDb - db, -60, 60));
+  const shapedGainDb = targetDb === null ? rawGainDb :
+    computeShapedGainForBatch(frames, rawGainDb, base, { ...SHAPE, shapeAmountPct: 100 });
   const curves = {}, segments = {};
   for (const [key, amount] of Object.entries(LEVELER_STRENGTH)) {
-    curves[key] = targetDb === null ? rawGainDb.slice() :
-      computeShapedGainForBatch(frames, rawGainDb, base, { ...SHAPE, shapeAmountPct: 100 })
-        .map(value => value * amount);
+    curves[key] = shapedGainDb.map(value => value * amount);
     segments[key] = summarizeCurve(audio, frames.times, curves[key], frames.envDb, WINDOW.hopSec);
   }
   return { ...base, hopSec: Math.round(WINDOW.hopSec * audio.sampleRate) / audio.sampleRate, shape: SHAPE,

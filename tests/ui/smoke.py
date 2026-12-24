@@ -86,6 +86,10 @@ def run(client, samples, downloads, dev, quick):
     true""")
     client.call("Page.setDownloadBehavior", behavior="allow", downloadPath=str(downloads))
     if dev:
+        assert client.js("""[...document.querySelectorAll('[data-i18n], [data-i18n-prepend], [data-i18n-aria]')].every(node =>
+            (!node.dataset.i18n || !!node.textContent.trim()) &&
+            (!node.dataset.i18nPrepend || !!node.firstChild.textContent.trim()) &&
+            (!node.dataset.i18nAria || !!node.getAttribute('aria-label')))""")
         judgments = client.js("""(async()=>{
           const {assessFeasibility}=await import('/src/diagnostics/findings.js');
           const {assessment}=await import('/src/ui/views.js');
@@ -119,7 +123,7 @@ def run(client, samples, downloads, dev, quick):
         assert options == [
             ["", "음원 유형 선택"],
             ["suno_original", "Suno에서 만들었고 리마스터하지 않은 곡"],
-            ["mastered", "Suno든 어디든 이미 리마스터링을 거친 곡"],
+            ["mastered", "Suno로든 뭘로든 리마스터링을 거친 곡" if dev else "Suno든 어디든 이미 리마스터링을 거친 곡"],
             ["unknown", "유형을 모르겠어"],
         ]
         for source, target, strength, compressor, history_hidden in [
@@ -139,20 +143,40 @@ def run(client, samples, downloads, dev, quick):
     client.click("cancel")
     client.wait("$id('task-status').textContent==='작업 취소' && !$id('analyze').disabled", "analysis cancellation")
     client.click("analyze")
-    client.wait("!$id('master').disabled", "Meereslied analysis")
+    client.wait("$id('task-status').textContent.startsWith('음원 분석 완료')", "Meereslied analysis")
+    mastering_requires_selection = client.js(
+        "$id('plan-section').querySelector('.fold-title').textContent === '구간별 검사 및 마스터링 실행'"
+    )
+    if dev:
+        assert mastering_requires_selection
+    if mastering_requires_selection:
+        assert client.js("$id('master').disabled && $id('plan-summary').textContent.includes('선택된 보정 없음')")
     assert client.js("$id('analysis-rows').textContent.includes('3:56.696')")
     assert client.js("document.querySelectorAll('[data-kind=local_spectral_correction]').length===1")
-    assert client.js("document.querySelectorAll('[data-kind=microburst]').length===27")
-    assert client.js("$id('analysis-rows').textContent.includes('검출 921개 · 검토 표시 27개')")
+    new_burst_screen = client.js("!!$id('row-group-microburst')")
+    if new_burst_screen:
+        assert client.js("""(() => {
+          const clicks = $id('row-group-declick'), bursts = $id('row-group-microburst');
+          return !!(clicks.compareDocumentPosition(bursts) & Node.DOCUMENT_POSITION_FOLLOWING) &&
+            [...document.querySelectorAll('[id^="row-click-"]')].every(row =>
+              row.compareDocumentPosition(bursts) & Node.DOCUMENT_POSITION_FOLLOWING
+            );
+        })()""")
+    assert not dev or new_burst_screen
+    expected_bursts = 4 if new_burst_screen else 27
+    expected_summary = f"검토 후보 {expected_bursts}개" if new_burst_screen else "검출 921개 / 검토 표시 27개"
+    assert client.js(f"document.querySelectorAll('[data-kind=microburst]').length==={expected_bursts}")
+    summary_text = client.js("$id('analysis-rows').textContent")
+    assert expected_summary in summary_text.replace(" \u00b7 ", " / ")
     assert client.js("""[...document.querySelectorAll('[data-key]')].find(x=>x.dataset.key==='eq:bass').value==='-1'""")
     assert client.js("""[...document.querySelectorAll('[data-key]')].find(x=>x.dataset.key==='eq-bass:on').checked===false""")
     client.js("""[...$id('plan-list').querySelectorAll('summary')].find(x=>x.textContent.startsWith('마이크로 버스트')).parentElement.open=true""")
     client.wait("$id('plan-list').querySelectorAll('td').length>0", "candidate table")
-    assert client.js("$id('plan-list').querySelectorAll('tbody tr').length===27")
+    assert client.js(f"$id('plan-list').querySelectorAll('tbody tr').length==={expected_bursts}")
     client.js("""$id('plan-list').querySelector('[data-key="batch-select:microburst"]').click()""")
-    assert client.js("$id('plan-list').textContent.includes('27 / 27 선택')")
+    assert client.js(f"$id('plan-list').textContent.includes('{expected_bursts} / {expected_bursts} 선택')")
     client.js("""$id('plan-list').querySelector('[data-key="batch-clear:microburst"]').click()""")
-    assert client.js("$id('plan-list').textContent.includes('0 / 27 선택')")
+    assert client.js(f"$id('plan-list').textContent.includes('0 / {expected_bursts} 선택')")
 
     assert client.js("document.querySelector('[id^=row-local-eq-] input[type=checkbox]').disabled")
     assert client.js("$id('analysis-rows').textContent.includes('청취 구간 제안 3:56.696–3:58.846')")
@@ -162,14 +186,18 @@ def run(client, samples, downloads, dev, quick):
     client.js("""document.querySelector('[data-key$=":use-range"]').click()""")
     client.wait("!document.querySelector('[id^=row-local-eq-] input[type=checkbox]').disabled", "accept suggested range")
     assert client.js("!document.querySelector('[id^=row-local-eq-] input[type=checkbox]').checked")
+    if dev:
+        assert client.js("""document.querySelector('[id^="row-local-eq-"] select[data-key$=":strength"]').disabled""")
     client.js("document.querySelector('[id^=row-local-eq-] input[type=checkbox]').click()")
+    if dev:
+        assert client.js("""!document.querySelector('[id^="row-local-eq-"] select[data-key$=":strength"]').disabled""")
     assert client.js("document.querySelector('[data-kind=local_spectral_correction].planned')!==null")
     client.click("reset")
-    client.wait("!$id('master').disabled && document.querySelector('[id^=row-local-eq-] input[type=checkbox]').disabled",
+    client.wait("!$id('reset').disabled && document.querySelector('[id^=row-local-eq-] input[type=checkbox]').disabled",
                 "restore unconfirmed range")
     if dev:
         client.change('[data-key="eq:bass"]', 1)
-        client.wait("!$id('master').disabled", "EQ proposal")
+        client.wait("!$id('reset').disabled", "EQ proposal")
         assert client.js("""[...document.querySelectorAll('[data-key]')].find(x=>x.dataset.key==='eq-bass:on').checked===false""")
         client.js("""{
           const box=document.querySelector('[id^=row-burst-] input[type=checkbox]');
@@ -177,19 +205,27 @@ def run(client, samples, downloads, dev, quick):
         }""")
         assert client.js("document.querySelector('[id^=row-burst-] input[type=checkbox]').checked")
         client.click("reset")
-        client.wait("!$id('master').disabled", "reset to engine defaults")
+        client.wait("!$id('reset').disabled", "reset to engine defaults")
         assert client.js("""[...document.querySelectorAll('[data-key]')].find(x=>x.dataset.key==='eq:bass').value==='-1'""")
         assert client.js("!document.querySelector('[id^=row-burst-] input[type=checkbox]').checked")
     assert client.js("$id('download-wav').disabled")
     assert client.js("[...document.querySelectorAll('[data-key]')].filter(x=>x.dataset.key.startsWith('eq:')).length===4")
     client.change("[data-key=bands]", "seven")
-    assert client.js("$id('analysis-rows').textContent.includes('brilliance')")
+    assert ("초고역" if dev else "brilliance") in client.js("$id('analysis-rows').textContent")
     client.change("[data-key=bands]", "four")
     client.click("view-log")
     assert client.js("$id('report-dialog').open && $id('dialog-body').textContent.includes('원본 분석')")
+    formatted_text = client.js("$id('dialog-body').textContent")
     client.click("log-raw")
     before_log = client.js("$id('dialog-body').textContent")
-    assert "236.696" in before_log
+    if dev:
+        for phrase in ["3:56.696", "음색 변화 점수 9.32점 (10점 만점)", "지속 잡음 완화 기준 충족",
+                       "저역 컷 청취 제안", "검토 후보 4개", "제한적 개선 가능"]:
+            assert phrase in before_log and phrase in formatted_text, phrase
+        for phrase in ["spectral_drop", "limited_improvement", "LOCAL_HIGH_FREQUENCY_RESIDUAL", "지속 고역 잔차"]:
+            assert phrase not in before_log and phrase not in formatted_text, phrase
+    else:
+        assert "236.696" in before_log
     client.click("copy-log")
     client.wait("$id('copy-status').textContent.length>0", "report copy")
     client.call("Input.dispatchKeyEvent", type="keyDown", key="Escape", code="Escape", windowsVirtualKeyCode=27)
@@ -289,7 +325,7 @@ def run(client, samples, downloads, dev, quick):
         assert client.js("$id('download-wav').disabled && $id('results').hidden")
         client.change("#source-type", "mastered")
         client.click("analyze")
-        client.wait("!$id('master').disabled", "Nachhall analysis")
+        client.wait("$id('task-status').textContent.startsWith('음원 분석 완료')", "Nachhall analysis")
         assert client.js("!document.querySelector('[data-kind=local_spectral_correction]')")
         client.click("download-json")
         second = downloads / "Nachhall.before.json"
@@ -313,17 +349,20 @@ def run(client, samples, downloads, dev, quick):
         assert client.js("$id('source-type').value==='' && $id('analyze').disabled")
         client.change("#source-type", "unknown")
         client.click("analyze")
-        client.wait("!$id('master').disabled", "silence fixture analysis")
+        client.wait("$id('task-status').textContent.startsWith('음원 분석 완료')", "silence fixture analysis")
         assert client.js("$id('analysis-rows').textContent.includes('통합 음량 측정 불가')")
         assert client.js("$id('plan-summary').textContent.includes('선택된 보정 없음')")
         client.click("master")
-        assert client.js("$id('review-dialog').open")
-        client.js("$id('review-dialog').querySelector('[value=accept]').click()")
-        client.wait("!$id('download-wav').disabled", "unprocessed WAV export")
-        client.click("download-wav")
-        no_op = downloads / "silence-fixture.master.wav"
-        wait_until(no_op.is_file)
-        assert not any(no_op.read_bytes()[44:])
+        if mastering_requires_selection:
+            assert client.js("$id('master').disabled && !$id('review-dialog').open && $id('download-wav').disabled")
+        else:
+            assert client.js("$id('review-dialog').open")
+            client.js("$id('review-dialog').querySelector('[value=accept]').click()")
+            client.wait("!$id('download-wav').disabled", "unprocessed WAV export")
+            client.click("download-wav")
+            no_op = downloads / "silence-fixture.master.wav"
+            wait_until(no_op.is_file)
+            assert not any(no_op.read_bytes()[44:])
 
     assert not client.errors, client.errors
     print(f"Meereslied: {before['loudness']['integratedLufs']:.3f} → "
@@ -336,7 +375,9 @@ def verify_clipping_section(client, wav, downloads):
     client.change("#source-type", "unknown")
     client.click("analyze")
     client.wait("$id('assessment').dataset.status==='source_revision_recommended'", "full-scale clipping finding")
-    panel = "analysis-section-07"
+    panel = client.js("""[...document.querySelectorAll('.analysis-group')].find(
+        group => group.querySelector('.fold-title').textContent === '음량 및 피크'
+    ).id""")
     assert client.js(f"$id('{panel}').querySelector('summary .section-flag.issue').textContent.includes('★')")
     assert client.js(f"$id('{panel}').textContent.includes('−0.1 dBFS 근접 구간')")
     client.js(f"$id('{panel}').querySelector('summary').click()")
@@ -344,7 +385,7 @@ def verify_clipping_section(client, wav, downloads):
     client.change("#source-type", "mastered")
     client.wait("!$id('source-type').disabled", "policy update")
     assert client.js(f"!$id('{panel}').open")
-    client.js("""$id('assessment-reasons').querySelector('a[href="#analysis-section-07"]').click()""")
+    client.js(f"""$id('assessment-reasons').querySelector('a[href="#{panel}"]').click()""")
     assert client.js(f"$id('{panel}').open && document.activeElement===$id('{panel}').querySelector('summary')")
     client.js(f"$id('{panel}').querySelector('.pair details summary').click()")
     assert client.js(f"$id('{panel}').querySelector('.pair details[open] table tbody tr').textContent.includes('0:23.30')")

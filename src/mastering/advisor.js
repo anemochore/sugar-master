@@ -1,7 +1,8 @@
+import { levelerCandidateEvidence } from "../analyzers/leveler.js";
 import { audioFingerprint, sampleRange } from "../core/audio.js";
 import { clamp, quantile } from "../core/math.js";
 import { suiteTemDetectResidualBands, TEM_HIGH_RES_FREQUENCIES } from "../../vendor/ems-residual.js";
-import { assessFeasibility, POLICY_VERSION, THRESHOLDS } from "../diagnostics/findings.js";
+import { assessFeasibility, BASS_REVIEW_GAIN_DB, POLICY_VERSION, THRESHOLDS } from "../diagnostics/findings.js";
 import { SCHEMA_VERSION } from "../version.js";
 
 const TYPES = ["suno_original", "suno_remastered", "mastered", "unknown"];
@@ -71,20 +72,27 @@ export async function proposeMastering(audio, analysis, assessment = null, optio
     limitations: ["MISSING_MUSICAL_CONTENT_CANNOT_BE_RESTORED"] });
   }
 
+  const levelerReviews = Object.fromEntries(allowed.map(strength => [strength,
+    analysis.leveler.segments[strength].flatMap(segment => {
+      const evidence = levelerCandidateEvidence(analysis.leveler, segment, analysis.discontinuities);
+      return evidence ? [{ range: segment.range, evidence }] : [];
+    }),
+  ]));
   for (const segment of analysis.leveler.segments.strong) {
-    const ranges = Object.fromEntries(allowed.map(strength => {
-      const overlap = analysis.leveler.segments[strength].find(item => item.range.startSec < segment.range.endSec &&
+    const matches = allowed.flatMap(strength => {
+      const match = levelerReviews[strength].find(item => item.range.startSec < segment.range.endSec &&
         item.range.endSec > segment.range.startSec);
-      return [strength, overlap?.range ?? null];
-    }));
-    const candidates = allowed.filter(strength => ranges[strength]);
-    if (!candidates.length) continue;
-    add(segment.id, "leveler", ranges[candidates[0]], {
-      ranges,
-    }, { allowedStrengths: candidates, recommendedStrength: candidates[0],
+      return match ? [[strength, match]] : [];
+    });
+    if (!matches.length) continue;
+    const [recommendedStrength, recommended] = matches[0];
+    add(segment.id, "leveler", recommended.range, {
+      ranges: Object.fromEntries(matches.map(([strength, match]) => [strength, match.range])),
+      evidence: Object.fromEntries(matches.map(([strength, match]) => [strength, match.evidence])),
+    }, { allowedStrengths: matches.map(([strength]) => strength), recommendedStrength,
       findingIds: analysis.findings.filter(f => f.type === "level_variation" && f.range.startSec < segment.range.endSec &&
         f.range.endSec > segment.range.startSec).map(f => f.id),
-      reasonCodes: ["ENVELOPE_DEVIATION"], limitations: ["CRESCENDO_MAY_BE_INTENTIONAL"] });
+      reasonCodes: ["LOCAL_LEVEL_EXCURSION"], limitations: ["LEVEL_CHANGE_MAY_BE_INTENTIONAL"] });
   }
 
   if (analysis.findings.some(f => f.id === "subsonic_energy")) add("subsonic", "subsonic", all, {
@@ -94,17 +102,29 @@ export async function proposeMastering(audio, analysis, assessment = null, optio
     { scope: "global", findingIds: ["bass_mono_loss"], reasonCodes: ["MEASURED_MONO_LOSS"], limitations: ["STEREO_IMAGE_CHANGE"] });
 
   const bassReview = analysis.findings.some(f => f.id === "bass_balance_review");
+  const peakReviews = new Map((analysis.spectrum.eqPeakReviews ?? []).map(peak => [peak.bandId, peak]));
   for (const band of analysis.spectrum.displayBands) {
-      const recommended = band.id === "bass" && bassReview;
-      const amount = options.eqGains?.[band.id] ?? (recommended ? -1 : 0);
-      if (!Number.isFinite(amount) || Math.abs(amount) > 2) throw new RangeError("EQ gain is limited to ±2 dB");
-      if (amount && band.status !== "unavailable") add("eq-" + band.id, "equalizer", all,
-        { bandId: band.id, lowHz: band.lowHz, highHz: band.effectiveHighHz, gainDb: amount,
-          ...(recommended ? { suggestedGainDb: -1, lowEndReliance: analysis.spectrum.lowEndReliance,
-            reviewRatio: THRESHOLDS.bassListeningReviewRatio } : {}) },
-        { scope: "global", findingIds: recommended ? ["bass_balance_review"] : [],
-          reasonCodes: [options.eqGains?.[band.id] === undefined ? "ELEVATED_LOW_END_REVIEW" : "USER_EQ_REQUEST"],
-          limitations: ["BELL_FILTER_SPILLS_INTO_ADJACENT_BANDS"] });
+    const bassSuggested = band.id === "bass" && bassReview;
+    const peak = peakReviews.get(band.id);
+    const explicitGain = options.eqGains?.[band.id];
+    const amount = explicitGain ?? (bassSuggested ? BASS_REVIEW_GAIN_DB : peak?.suggestedGainDb ?? 0);
+    if (!Number.isFinite(amount) || Math.abs(amount) > 2) throw new RangeError("EQ gain is limited to ±2 dB");
+    if (!amount || band.status === "unavailable") continue;
+
+    const usePeakRange = explicitGain === undefined && peak;
+    const reason = explicitGain !== undefined ? "USER_EQ_REQUEST" :
+      usePeakRange ? "PERSISTENT_NEIGHBOR_BAND_PROMINENCE" : "ELEVATED_LOW_END_REVIEW";
+    add("eq-" + band.id, "equalizer", all, {
+      bandId: band.id,
+      lowHz: usePeakRange ? peak.lowHz : band.lowHz,
+      highHz: usePeakRange ? peak.highHz : band.effectiveHighHz,
+      gainDb: amount,
+      ...(bassSuggested ? { suggestedGainDb: BASS_REVIEW_GAIN_DB, lowEndReliance: analysis.spectrum.lowEndReliance,
+        reviewRatio: THRESHOLDS.bassListeningReviewRatio } : {}),
+      ...(peak ? { suggestedGainDb: peak.suggestedGainDb, peakReview: peak } : {}),
+    }, { scope: "global",
+      findingIds: bassSuggested ? ["bass_balance_review"] : peak ? ["eq-peak-" + band.id] : [],
+      reasonCodes: [reason], limitations: ["BELL_FILTER_SPILLS_INTO_ADJACENT_BANDS"] });
   }
   if (options.referenceSpectrum) {
     const actual = analysis.spectrum.referenceGrid, reference = options.referenceSpectrum;

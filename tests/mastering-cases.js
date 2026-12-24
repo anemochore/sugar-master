@@ -27,6 +27,9 @@ export const masteringCases = {
     ok(result.report.after.loudness.truePeakDbtp < -1 && result.wav.bitDepth === 24);
     const copy = JSON.parse(result.json);
     ok(copy.schemaVersion === 1 && result.log.includes("실제 적용"));
+    ok(result.log.includes("최종 게인") && result.log.includes("적용 게인") && result.log.includes("검증 통과"));
+    ok(!/SUNO_ORIGINAL_SUGGESTION|\bnormalize\b|\bweak\b|withinCeiling/.test(result.log));
+    ok(copy.appliedOperations[0].type === "normalize" && copy.verification.status === "pass");
     near(original.channels[0][12], .1, 1e-10, "source preserved");
     const compare = createComparisonAudio(original, result.audio, result.report.before, result.report.after);
     ok(compare.loudnessMatched && compare.gainA === 0 && compare.gainB < 0);
@@ -41,6 +44,8 @@ export const masteringCases = {
     });
     ok(result.report.verification.status === "review", result.log);
     ok(result.report.verification.target.targetStatus === "belowTarget");
+    ok(result.log.includes("목표 미달") && result.log.includes("검토 필요"));
+    ok(!/belowTarget|SAFE_GAIN_LIMITED_TARGET|PEAK_LIMITS_GAIN/.test(result.log));
     near(result.report.after.loudness.truePeakDbtp, -8, .01);
     ok(result.report.appliedOperations.every(x => x.type !== "limiter"));
   },
@@ -82,6 +87,35 @@ export const masteringCases = {
     for (let i = 0; i < src.length; i += 521) near(channels[0][i], vendor.channels[0][i], 5e-8);
     await rejects(() => validatePlan(proposal, [op.id, op.id]), /duplicate/);
     await rejects(() => validatePlan(proposal, [{ id: op.id, range: { startSec: 0, endSec: src.duration } }]), /range/);
+  },
+  async levelerIgnoresSustainedChangesAndDefersToWideSpectralSteps() {
+    const input = changingTone();
+    const options = { sourceType: "suno_original" };
+    const analysis = await analyze(input, { noise: false });
+    const baseline = await proposeMastering(input, analysis, null, options);
+    const bumps = baseline.operations.filter(item => item.type === "leveler");
+    ok(bumps.length >= 2 && bumps[0].parameters.evidence[bumps[0].recommendedStrength].contrastDb >= 3);
+    const { startSec, endSec } = bumps[0].range;
+    const discontinuity = {
+      id: "test-spectral-step", timeSec: startSec - .5,
+      anomalyLevel: "high", detailBands: [],
+      rangeSuggestion: { range: { startSec: startSec - .5, endSec: (startSec + endSec) / 2 } },
+    };
+    const withStep = await proposeMastering(input, {
+      ...analysis, discontinuities: [...analysis.discontinuities, discontinuity],
+    }, null, options);
+    ok(!withStep.operations.some(item => item.id === bumps[0].id));
+    ok(withStep.operations.some(item => item.id === bumps[1].id));
+    ok(withStep.operations.some(item => item.type === "local_spectral_correction"));
+
+    const rate = input.sampleRate;
+    const sustained = createAudio(rate, [Float64Array.from({ length: rate * 8 }, (_, i) =>
+      Math.sin(i * 2 * Math.PI * 385 / rate) * (i < rate * 4 ? .09 : .55))]);
+    const transition = await analyze(sustained, { noise: false });
+    ok(transition.leveler.segments.strong.length > 0, "the preview still shows gain changes");
+    const proposed = await proposeMastering(sustained, transition, null, options);
+    ok(!proposed.operations.some(item => item.type === "leveler"));
+    ok(!transition.findings.some(item => item.type === "level_variation"));
   },
   async declickChangesOnlyTheSelectedChannelAndRange() {
     const src = tone({ stereo: true, seconds: 1.3, frequency: 417 });

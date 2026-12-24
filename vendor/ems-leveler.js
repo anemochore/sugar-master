@@ -18,7 +18,7 @@ async function analyzeEnvelope(audio, settings, progress) {
     const env = measurePeak(audio.channels, start, end);
     times.push(center / sr);
     envDb.push(gainToDb(env));
-    if ((f & 15) === 0) {
+    if (f % 64 === 0) {
       progress && progress(f / frames);
       await nextFrame();
     }

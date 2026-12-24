@@ -4,27 +4,28 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="color-scheme" content="dark">
-    <title>Sugar Master — 오디오 마스터링</title>
+    <title data-i18n="title"></title>
     <!-- BUNDLE_LICENSES -->
     <link rel="stylesheet" href="./styles.css">
   </head>
   <body>
-    <a class="skip" href="#main">작업 화면으로 건너뛰기</a>
+    <a class="skip" href="#main" data-i18n="skip"></a>
     <header class="topbar">
       <div class="topinner">
         <a class="brand" href="#main"><span
             class="brand-icon"
             aria-hidden="true"
           ><i></i><i></i><i></i><i></i><i></i></span>Sugar Master</a>
-        <span class="local"><b aria-hidden="true"></b> 브라우저에서 로컬
-          처리</span>
+        <span class="local"><b aria-hidden="true"></b> <span
+            data-i18n="local"
+          ></span></span>
       </div>
     </header>
     <main id="main" class="analysis-pending">
       <section class="intro">
         <div>
-          <h1>오디오 마스터링</h1>
-          <p>음원을 분석하고, 원하는 보정만 골라 적용해.</p>
+          <h1 data-i18n="heading"></h1>
+          <p data-i18n="tagline"></p>
         </div>
         <div class="file-label" id="file-label" hidden>
           <span class="file-name" id="file-name"></span><span
@@ -36,8 +37,8 @@
         <div id="drop-zone" class="drop-zone">
           <div class="upload-icon" aria-hidden="true">↑</div>
           <div class="drop-copy">
-            <h2 id="input-title">WAV 음원 불러오기</h2>
-            <p>파일을 여기에 끌어다 놓거나 선택해.</p>
+            <h2 id="input-title" data-i18n="openWav"></h2>
+            <p data-i18n="drop"></p>
           </div>
           <input
             id="file-input"
@@ -45,45 +46,55 @@
             accept=".wav"
             hidden
           >
-          <button id="choose-file" class="button">파일 선택</button>
+          <button id="choose-file" class="button" data-i18n="choose"></button>
         </div>
         <div class="input-actions">
-          <label>음원 유형<select id="source-type" required disabled>
-              <option value="" selected disabled>음원 유형 선택</option>
-              <option value="suno_original">
-                Suno에서 만들었고 리마스터하지 않은 곡
+          <label data-i18n-prepend="source"><select
+              id="source-type"
+              required
+              disabled
+            >
+              <option value="" selected disabled data-i18n="selectSource">
               </option>
-              <option value="mastered">
-                Suno든 어디든 이미 리마스터링을 거친 곡
-              </option>
-              <option value="unknown">유형을 모르겠어</option>
+              <option value="suno_original" data-i18n="sunoOriginal"></option>
+              <option value="mastered" data-i18n="remastered"></option>
+              <option value="unknown" data-i18n="unknownSource"></option>
             </select></label>
           <div class="policy-summary" aria-live="polite">
             <div class="target-summary">
-              <span>목표 음량</span><strong id="target-summary">—</strong>
-            </div>
-            <div class="target-summary">
-              <span>최대 보정 강도</span><strong id="strength-summary"
+              <span data-i18n="goal"></span><strong id="target-summary"
               >—</strong>
             </div>
             <div class="target-summary">
-              <span>컴프레서 제안</span><strong id="compressor-summary"
+              <span data-i18n="maxStrength"></span><strong id="strength-summary"
+              >—</strong>
+            </div>
+            <div class="target-summary">
+              <span data-i18n="compressor"></span><strong
+                id="compressor-summary"
               >—</strong>
             </div>
             <div id="source-history-summary" class="target-summary" hidden>
-              <span>마스터링 이력</span><strong>미확인</strong>
+              <span data-i18n="history"></span><strong
+                data-i18n="unknown"
+              ></strong>
             </div>
           </div>
           <div class="action-buttons">
-            <button id="cancel" class="button" hidden>취소</button>
-            <button id="analyze" class="button primary" disabled>
-              분석 실행 <span aria-hidden="true">↗</span>
+            <button id="cancel" class="button" hidden data-i18n="cancel">
+            </button>
+            <button
+              id="analyze"
+              class="button primary"
+              disabled
+              data-i18n-prepend="startAnalysis"
+            >
+              <span aria-hidden="true">↗</span>
             </button>
           </div>
         </div>
         <div id="progress-wrap" class="progress-wrap" hidden>
-          <progress id="progress" max="1" aria-label="현재 단계 진행률">
-          </progress>
+          <progress id="progress" max="1" data-i18n-aria="progress"></progress>
         </div>
         <p
           id="task-status"
@@ -103,28 +114,32 @@
       >
         <div class="assessment-dot" aria-hidden="true"><i></i></div>
         <div>
-          <h2 id="assessment-title">종합 판정</h2>
-          <p id="assessment-summary">
-            WAV를 불러와 분석을 시작하면 음량, 음색, 보정 가능성을 확인할 수
-            있어.
-          </p>
+          <div class="assessment-heading">
+            <h2 id="assessment-title" data-i18n="assessment"></h2>
+            <span id="assessment-help"></span>
+          </div>
+          <p id="assessment-summary" data-i18n="intro"></p>
           <div id="assessment-reasons"></div>
         </div>
       </section>
 
-      <section class="workspace" aria-label="분석과 보정">
+      <section class="workspace" data-i18n-aria="workspace">
         <div class="workspace-head">
-          <h2>음원 분석 결과 <span>읽기 전용</span></h2>
-          <h2>마스터링 설정 <span>선택 적용</span></h2>
+          <h2 data-i18n-prepend="analysisResults">
+            <span data-i18n="readOnly"></span>
+          </h2>
+          <h2 data-i18n-prepend="settings">
+            <span data-i18n="optional"></span>
+          </h2>
         </div>
         <div id="analysis-rows"></div>
       </section>
 
       <details id="plan-section" class="panel fold-panel" hidden open>
         <summary class="fold-heading">
-          <span class="fold-title">구간별 검사 및 보정</span>
+          <span class="fold-title" data-i18n="plan"></span>
         </summary>
-        <p>마커를 선택하면 해당 구간을 청취할 수 있어.</p>
+        <p data-i18n="marker"></p>
         <div id="plan-timeline"></div>
         <div id="plan-list"></div>
         <div class="run-bar">
@@ -133,17 +148,43 @@
             <p class="validation-error" id="plan-error" role="alert" hidden></p>
           </div>
           <div class="action-buttons">
-            <button id="reset" class="button">권장값 복원</button>
-            <button id="master" class="button primary">
-              마스터링 실행 <span aria-hidden="true">↗</span>
+            <button
+              id="master-cancel"
+              class="button"
+              data-i18n-aria="cancelMaster"
+              hidden
+              data-i18n="cancel"
+            >
+            </button>
+            <button id="reset" class="button" data-i18n="reset"></button>
+            <button
+              id="master"
+              class="button primary"
+              data-i18n-prepend="startMaster"
+            >
+              <span aria-hidden="true">↗</span>
             </button>
           </div>
         </div>
+        <div id="master-progress-wrap" class="progress-wrap" hidden>
+          <progress
+            id="master-progress"
+            max="1"
+            data-i18n-aria="masterProgress"
+          >
+          </progress>
+        </div>
+        <p id="master-task-status" class="task-status" role="status"></p>
+        <p id="master-error" class="error" role="alert" hidden></p>
       </details>
 
       <details id="results" class="panel fold-panel" hidden open>
         <summary class="fold-heading">
-          <span id="results-title" class="fold-title">마스터링 결과</span>
+          <span
+            id="results-title"
+            class="fold-title"
+            data-i18n="results"
+          ></span>
           <span id="verification-badge" class="badge"></span>
         </summary>
         <p id="result-note"></p>
@@ -154,8 +195,8 @@
       <section id="listen" class="panel" hidden>
         <div class="section-heading">
           <div>
-            <h2>비교 청취</h2>
-            <p id="play-info">원본 A</p>
+            <h2 data-i18n="compare"></h2>
+            <p id="play-info" data-i18n="originalA"></p>
           </div>
         </div>
         <div class="player">
@@ -163,14 +204,15 @@
             id="play-modes"
             class="segmented"
             role="group"
-            aria-label="청취 모드"
+            data-i18n-aria="mode"
           >
-            <button data-mode="a" aria-pressed="true">A 원본</button>
-            <button data-mode="b">B 마스터</button>
-            <button data-mode="diff">차분</button>
+            <button data-mode="a" aria-pressed="true" data-i18n="modeA">
+            </button>
+            <button data-mode="b" data-i18n="modeB"></button>
+            <button data-mode="diff" data-i18n="difference"></button>
           </div>
-          <button id="play" class="button">재생</button>
-          <button id="stop" class="button">정지</button>
+          <button id="play" class="button" data-i18n="play"></button>
+          <button id="stop" class="button" data-i18n="stop"></button>
           <input
             id="seek"
             type="range"
@@ -178,10 +220,10 @@
             max="1"
             step="0.01"
             value="0"
-            aria-label="재생 위치"
+            data-i18n-aria="seek"
           >
-          <output id="position">0:00 · 0:00</output>
-          <label class="volume">음량 <input
+          <output id="position">0:00 / 0:00</output>
+          <label class="volume" data-i18n-prepend="volume"><input
               id="volume"
               type="range"
               min="0"
@@ -191,39 +233,46 @@
             ></label>
         </div>
         <div class="player-options">
-          <label><input id="match" type="checkbox" checked> 동일 음량으로
-            비교</label><label><input id="loop" type="checkbox"> 선택 구간
-            반복</label><button id="clear-range" class="text-button" hidden>
-            구간 선택 해제
+          <label><input id="match" type="checkbox" checked> <span
+              data-i18n="match"
+            ></span></label><label><input id="loop" type="checkbox"> <span
+              data-i18n="loop"
+            ></span></label><button
+            id="clear-range"
+            class="text-button"
+            hidden
+            data-i18n="clearRange"
+          >
           </button><span id="listen-range"></span>
         </div>
-        <p id="diff-hint" class="note" hidden>
-          차분은 B − A야. 들리는 성분은 처리 전후 차이를 뜻해.
-        </p>
+        <p id="diff-hint" class="note" hidden data-i18n="diffHint"></p>
         <audio id="audio" preload="metadata"></audio>
       </section>
 
       <section id="downloads" class="panel export">
         <div>
-          <h2>결과 저장</h2>
-          <p id="report-status">분석을 완료하면 보고서를 저장할 수 있어.</p>
+          <h2 data-i18n="save"></h2>
+          <p id="report-status" data-i18n="saveHint"></p>
         </div>
         <div class="download-actions">
-          <label>WAV 형식<select id="bit-depth">
+          <label data-i18n-prepend="wavFormat"><select id="bit-depth">
               <option value="24">PCM24</option>
               <option value="16">PCM16</option>
               <option value="32">Float32</option>
             </select></label>
-          <button id="download-wav" class="button" disabled>
-            WAV 다운로드
+          <button id="download-wav" class="button" disabled data-i18n="saveWav">
           </button>
-          <button id="download-json" class="button" disabled>
-            JSON 다운로드
+          <button
+            id="download-json"
+            class="button"
+            disabled
+            data-i18n="saveJson"
+          >
           </button>
-          <button id="download-log" class="button" disabled>
-            LOG 다운로드
+          <button id="download-log" class="button" disabled data-i18n="saveLog">
           </button>
-          <button id="view-log" class="button" disabled>로그 보기</button>
+          <button id="view-log" class="button" disabled data-i18n="viewLog">
+          </button>
         </div>
       </section>
     </main>
@@ -231,54 +280,64 @@
     <aside
       id="mini-player"
       class="mini-player"
-      aria-label="미니 플레이어"
+      data-i18n-aria="mini"
       hidden
     >
       <div class="mini-player-info">
-        <strong id="mini-mode">원본 A</strong>
-        <output id="mini-position">0:00 · 0:00</output>
+        <strong id="mini-mode" data-i18n="originalA"></strong>
+        <output id="mini-position">0:00 / 0:00</output>
       </div>
-      <button id="mini-play" class="button">재생</button>
-      <button id="mini-stop" class="button">정지</button>
+      <button id="mini-play" class="button" data-i18n="play"></button>
+      <button id="mini-stop" class="button" data-i18n="stop"></button>
     </aside>
 
     <dialog id="report-dialog" aria-labelledby="report-title">
       <div class="dialog-head">
         <div>
-          <h2 id="report-title">분석·마스터링 보고서</h2>
+          <h2 id="report-title" data-i18n="reportTitle"></h2>
           <p id="dialog-source"></p>
         </div>
-        <button id="close-log-top" class="icon-button" aria-label="보고서 닫기">
+        <button
+          id="close-log-top"
+          class="icon-button"
+          data-i18n-aria="closeReport"
+        >
           ×
         </button>
       </div>
       <div class="dialog-tools">
-        <div class="segmented" role="group" aria-label="보고서 보기 형식">
-          <button id="log-formatted" aria-pressed="true">
-            서식 있는 보고서
+        <div class="segmented" role="group" data-i18n-aria="reportMode">
+          <button id="log-formatted" aria-pressed="true" data-i18n="formatted">
           </button>
-          <button id="log-raw" aria-pressed="false">원시 LOG</button>
-        </div><label>보고서<select id="log-select"></select></label>
+          <button id="log-raw" aria-pressed="false" data-i18n="raw"></button>
+        </div><label data-i18n-prepend="report"><select id="log-select">
+          </select></label>
       </div>
       <div id="dialog-body" class="dialog-body" tabindex="0"></div>
       <footer class="dialog-footer">
         <span id="copy-status" role="status"></span><button
           id="copy-log"
           class="button"
+          data-i18n="copyLog"
         >
-          LOG 복사
         </button>
-        <button id="dialog-download" class="button">LOG 다운로드</button>
-        <button id="close-log" class="button primary">닫기</button>
+        <button id="dialog-download" class="button" data-i18n="saveLog">
+        </button>
+        <button id="close-log" class="button primary" data-i18n="close">
+        </button>
       </footer>
     </dialog>
 
     <dialog id="review-dialog" aria-labelledby="review-title">
-      <div class="dialog-head"><h2 id="review-title">선택한 보정 검토</h2></div>
+      <div class="dialog-head">
+        <h2 id="review-title" data-i18n="review"></h2>
+      </div>
       <div id="review-list" class="dialog-body"></div>
       <form method="dialog" class="dialog-footer">
-        <button value="cancel" class="button" autofocus>돌아가기</button>
-        <button value="accept" class="button primary">확인하고 실행</button>
+        <button value="cancel" class="button" autofocus data-i18n="back">
+        </button>
+        <button value="accept" class="button primary" data-i18n="confirm">
+        </button>
       </form>
     </dialog>
     <script type="module" src="./app.js"></script>

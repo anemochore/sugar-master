@@ -1,12 +1,52 @@
+import {
+  appliedRow,
+  comparisonRows,
+  encodingLine,
+  issueLine,
+  reportSections,
+  targetRows,
+} from "../reports/content.js";
+import {
+  advice,
+  issues,
+  names,
+  noiseFindingLabels,
+  noiseText,
+  reasons,
+  sectionHelp,
+  sectionTitles,
+  text,
+  ui,
+} from "../i18n/index.js";
+import {
+  changeDescription,
+  detectionRanges,
+  estimatedGain,
+  findingLine,
+  labelDetection,
+  levelContrast,
+  metric,
+  noiseEvidence,
+  peakReviewMessage,
+  spectralChangeScore,
+  spectralNoiseEvidence,
+  suggestedRange,
+} from "../i18n/format.js";
+import { EQ_PEAK_REVIEW } from "../analyzers/balance.js";
+import {
+  BASS_REVIEW_GAIN_DB,
+  bassReviewMessage,
+  THRESHOLDS,
+} from "../diagnostics/findings.js";
 import { TEM_HIGH_RES_FREQUENCIES } from "../../vendor/ems-residual.js";
 import {
   $,
   button,
   chip,
   h,
+  hasAdjustableStrength,
   interval,
   judgments,
-  labels,
   note,
   num,
   pick,
@@ -17,38 +57,34 @@ import {
   types,
 } from "./dom.js";
 
-const names = {
-  bass: "저역",
-  lowMid: "중저역",
-  highMid: "중고역",
-  high: "고역",
-};
+const sectionOrder = Object.keys(sectionTitles);
+const sectionNumber = (section) =>
+  String(sectionOrder.indexOf(section) + 1).padStart(2, "0");
+
+const { sectionSources, assessmentDescriptions, localEqStrengthHelp } =
+  sectionHelp({
+    THRESHOLDS,
+    EQ_PEAK_REVIEW,
+    BASS_REVIEW_GAIN_DB,
+    signed,
+  });
 const findingSections = {
-  bass_balance_review: "01",
-  impulse: "02",
-  microburst: "02",
-  spectral_noise: "02",
-  subsonic_energy: "03",
-  level_variation: "04",
-  restricted_dynamics: "05",
-  bass_mono_loss: "06",
-  printed_clipping: "07",
-  near_full_scale: "07",
-  spectral_discontinuity: "08",
-};
-const findingSeverity = {
-  minor: "청취 확인",
-  moderate: "주의",
-  severe: "심각",
-};
-const metric = (key, block) => {
-  const [label, unit] = labels[key];
-  return label + " " +
-    num(block[key], unit, unit === "샘플" || unit === "개" ? 0 : 2);
+  bass_balance_review: "frequency",
+  persistent_band_peak: "frequency",
+  impulse: "noise",
+  microburst: "noise",
+  spectral_noise: "noise",
+  subsonic_energy: "subsonic",
+  level_variation: "leveler",
+  spectral_discontinuity: "local-tone",
+  restricted_dynamics: "dynamics",
+  bass_mono_loss: "stereo",
+  printed_clipping: "loudness",
+  near_full_scale: "loudness",
 };
 const field = (label, input) => h("label", { class: "inline" }, label, input);
-const empty = () => note("분석 후 확인할 수 있어.");
-const noProposal = () => note("현재 설정에서 엔진이 제안한 보정이 없어.");
+const empty = () => note(ui.pending);
+const noProposal = () => note(ui.noProposal);
 const info = (title, ...lines) =>
   h("div", null, h("strong", null, title), ...lines);
 
@@ -57,6 +93,7 @@ function row(left, right, options = {}) {
     "div",
     {
       class: "pair" +
+        (options.class ? " " + options.class : "") +
         (options.selected ? " selected" : "") +
         (options.highlighted ? " highlighted" : ""),
       ...(options.id ? { id: "row-" + options.id } : {}),
@@ -65,8 +102,30 @@ function row(left, right, options = {}) {
     h("div", null, right),
   );
 }
-function header(section, title, controls) {
-  return { section, title, controls };
+function header(section, controls) {
+  return { section, controls };
+}
+function infoTooltip(id, label, content) {
+  return h(
+    "span",
+    { class: "section-info" },
+    button("i", (event) => event.preventDefault(), {
+      class: "section-info-button",
+      "aria-label": label,
+      "aria-describedby": id,
+    }),
+    h(
+      "span",
+      {
+        class: "section-tooltip",
+        id,
+        role: "tooltip",
+        tabIndex: -1,
+        onclick: (event) => event.preventDefault(),
+      },
+      content,
+    ),
+  );
 }
 function showFindingSection(section) {
   const group = $("analysis-section-" + section);
@@ -125,69 +184,100 @@ function band(b) {
         min: 0,
         max: 1,
         value: b.ratio || 0,
-        "aria-label": "에너지 비율",
+        "aria-label": ui.ratio,
       }),
-      b.status === "unavailable" ? "측정 불가" : num(b.dbfs, "dBFS") +
-        (b.ratio == null ? "" : " · " + num(b.ratio * 100, "%", 1)),
+      b.status === "unavailable" ? judgments.unavailable : num(b.dbfs, "dBFS") +
+        (b.ratio == null ? "" : " / " + num(b.ratio * 100, "%", 1)),
     ),
   );
 }
 const current = (state, op) =>
   state.edits.get(op.id) ??
     { enabled: op.selectedByDefault, strength: op.recommendedStrength };
-function operation(state, api, op, extras) {
+function operation(state, api, op, extras, candidateLabel) {
   if (!op) return noProposal();
   const value = current(state, op);
+  const hasRangeSetup = op.type === "local_spectral_correction";
+  const strengthRequiresSelection = op.type === "spectral_denoise" ||
+    hasRangeSetup;
+  const adjustableStrength = hasAdjustableStrength(op.type);
   const range = op.type === "leveler"
     ? op.parameters.ranges[value.strength]
     : op.range;
   return h(
     "div",
     null,
+    hasRangeSetup ? extras : null,
     h(
       "div",
       { class: "operation-head" },
       check(
-        types[op.type] ?? op.type,
+        candidateLabel
+          ? text.apply
+          : hasRangeSetup
+          ? ui.applyLocal
+          : types[op.type] ?? op.type,
         value.enabled,
         (enabled) => api.edit(op, { enabled }),
-        { disabled: state.busy || !range, "data-key": op.id + ":on" },
+        {
+          disabled: state.busy || !range,
+          "data-key": op.id + ":on",
+          ...(candidateLabel
+            ? { "aria-label": ui.applyTo(candidateLabel) }
+            : {}),
+        },
       ),
       range
         ? chip(
-          value.enabled ? "선택됨" : "미선택",
+          value.enabled ? text.selected : text.unselected,
           value.enabled ? "planned" : "",
         )
-        : chip("범위 미확인", "review"),
+        : chip(text.noRange, "review"),
     ),
     h(
       "div",
-      { class: "control-group" },
-      field(
-        "강도",
-        pick(
-          Object.fromEntries(op.allowedStrengths.map((x) => [x, strengths[x]])),
-          value.strength,
-          (strength) => api.edit(op, { strength }),
-          state.busy || !range,
-          op.id + ":strength",
-        ),
-      ),
-      op.scope === "local" && range
-        ? button("청취", () => api.listen(range), { class: "text-button" })
+      {
+        class: hasRangeSetup
+          ? "control-group local-eq-strength"
+          : "control-group",
+      },
+      adjustableStrength
+        ? field(
+          text.strength,
+          pick(
+            Object.fromEntries(
+              op.allowedStrengths.map((x) => [x, strengths[x]]),
+            ),
+            value.strength,
+            (strength) => api.edit(op, { strength }),
+            state.busy || !range ||
+              (strengthRequiresSelection && !value.enabled),
+            op.id + ":strength",
+          ),
+        )
         : null,
-      note("권장 강도 " + strengths[op.recommendedStrength]),
-      op.requiresReview ? chip("청취 후 확인", "review") : null,
+      hasRangeSetup
+        ? infoTooltip(
+          op.id + "-strength-help",
+          ui.strengthHelp,
+          localEqStrengthHelp,
+        )
+        : null,
+      op.scope === "local" && range
+        ? button(ui.listen, () => api.listen(range), { class: "text-button" })
+        : null,
+      adjustableStrength
+        ? note(text.recommended + " " + strengths[op.recommendedStrength])
+        : null,
+      op.requiresReview ? chip(text.listen, "review") : null,
     ),
-    note(
+    hasRangeSetup ? null : note(
       op.scope === "local"
-        ? (range
-          ? interval(range) + " · 검출 구간만 적용"
-          : "영향 범위가 확인되면 보정할 수 있어.")
-        : "곡 전체",
+        ? (range ? ui.onlyDetected(interval(range)) : ui.pendingRange)
+        : text.full,
     ),
-    extras,
-    details("보정 근거와 한계", {
+    hasRangeSetup ? null : extras,
+    details(ui.rationale, {
       reasonCodes: op.reasonCodes,
       limitations: op.limitations,
       parameters: op.parameters,
@@ -196,36 +286,48 @@ function operation(state, api, op, extras) {
 }
 const local = ["declick", "microburst", "leveler", "local_spectral_correction"];
 const pageSize = 12;
-function candidates(state, api, type, ops, left, right, output) {
-  if (!ops.length) {
-    output.push(
-      row(info(types[type], note("탐지된 후보가 없어.")), noProposal()),
-    );
-    return;
-  }
+function candidates(state, api, type, ops, left, right, output, countLabel) {
   output.push(row(
-    info(types[type], note(ops.length + "개 후보")),
-    api.bulkControls(type, ops),
+    h(
+      "div",
+      { class: "candidate-group-heading" },
+      h("h4", null, types[type]),
+      note(countLabel ?? text.candidates(ops.length)),
+      ops.length && type === "microburst" ? note(advice.microburst) : null,
+      ops.length && type === "declick" ? note(advice.impulse) : null,
+    ),
+    ops.length ? api.bulkControls(type, ops) : noProposal(),
+    { id: "group-" + type, class: "candidate-group" },
   ));
+  if (!ops.length) return;
   const page = Math.min(
     state.pages[type] ?? 0,
     Math.ceil(ops.length / pageSize) - 1,
   );
   for (const op of ops.slice(page * pageSize, (page + 1) * pageSize)) {
-    output.push(row(left(op), operation(state, api, op, right?.(op)), {
-      id: op.id,
-      selected: current(state, op).enabled,
-      highlighted: state.focusId === op.id,
-    }));
+    const noiseCandidate = type === "declick" || type === "microburst";
+    const candidateLabel = noiseCandidate
+      ? types[type] + " " + interval(op.range)
+      : undefined;
+    output.push(row(
+      left(op),
+      operation(state, api, op, right?.(op), candidateLabel),
+      {
+        id: op.id,
+        class: noiseCandidate ? "noise-candidate" : undefined,
+        selected: current(state, op).enabled,
+        highlighted: state.focusId === op.id,
+      },
+    ));
   }
   if (ops.length > pageSize) {
     output.push(
       row(
-        note(types[type] + " " + ops.length + "개"),
+        note(ui.count(types[type], ops.length)),
         h(
           "div",
           { class: "page-controls" },
-          button("이전", () => api.page(type, page - 1), {
+          button(ui.previous, () => api.page(type, page - 1), {
             disabled: page === 0,
           }),
           h(
@@ -233,7 +335,7 @@ function candidates(state, api, type, ops, left, right, output) {
             null,
             (page + 1) + " / " + Math.ceil(ops.length / pageSize),
           ),
-          button("다음", () => api.page(type, page + 1), {
+          button(ui.next, () => api.page(type, page + 1), {
             disabled: (page + 1) * pageSize >= ops.length,
           }),
         ),
@@ -241,7 +343,7 @@ function candidates(state, api, type, ops, left, right, output) {
     );
   }
 }
-function drawLine(points, className, description, kind = "wave") {
+function drawLine(points, className, description, kind = "wave", fixedScale) {
   const canvas = h("canvas", {
     class: className,
     width: 800,
@@ -266,7 +368,7 @@ function drawLine(points, className, description, kind = "wave") {
       ctx.lineTo(x, middle + y);
     });
   } else {
-    const scale = points.reduce(
+    const scale = fixedScale ?? points.reduce(
       (max, value) => Math.max(max, Math.abs(value)),
       1,
     );
@@ -286,18 +388,17 @@ function renderGroups(state, api) {
   const single = (type) => all(type)[0];
   const out = [];
   const disabled = state.busy || !b;
-  const views = { four: "4대역", seven: "7대역", detail: "상세 대역" };
+  const views = { four: ui.four, seven: ui.seven, detail: ui.detail };
   out.push(
     header(
-      "01",
-      "주파수 밸런스",
+      "frequency",
       field(
-        "대역 보기",
+        ui.bandView,
         pick(views, state.bands, api.bands, disabled, "bands"),
       ),
     ),
   );
-  if (!b) out.push(row(empty(), note("±2 dB 수동 EQ")));
+  if (!b) out.push(row(empty(), note(ui.manualEq)));
   else {
     const bands = b.spectrum.displayBands;
     const viewBands = state.bands === "four"
@@ -314,24 +415,25 @@ function renderGroups(state, api) {
       out.push(
         row(
           band(entry),
-          state.bands === "four"
-            ? eqRow(entry)
-            : note("전역 EQ 설정은 4대역 보기에서 조정해."),
+          state.bands === "four" ? eqRow(entry) : note(ui.eqInFour),
         ),
       );
     }
     out.push(
       row(
         state.bands === "detail" ? null : note(
-          "비중은 이 곡의 가청 대역 에너지에서 각 대역이 차지하는 비율이야.",
+          ui.shareGuide,
         ),
-        note("곡 전체 EQ · 대역별 청취 제안이 있으면 해당 행에 표시돼."),
+        note(
+          ui.eqGuide,
+        ),
       ),
     );
   }
   function eqRow(b) {
     const op = ops.find((x) => x.id === "eq-" + b.id);
     const recommendation = op?.parameters.suggestedGainDb;
+    const peak = op?.parameters.peakReview;
     const value = state.eq[b.id] ?? op?.parameters.gainDb ?? 0;
     return h(
       "div",
@@ -350,109 +452,90 @@ function renderGroups(state, api) {
       ),
       op
         ? check(
-          "적용",
+          text.apply,
           current(state, op).enabled,
           (enabled) => api.edit(op, { enabled }),
           { disabled, "data-key": op.id + ":on" },
         )
-        : note("0 dB · 대기"),
-      recommendation == null ? null : note(
-        "저역 컷 청취 제안 " + signed(recommendation) + " · 120 Hz 아래 비중 " +
-          num(op.parameters.lowEndReliance * 100, "%", 1) + " (청취 기준 " +
-          num(op.parameters.reviewRatio * 100, "%", 0) + ")",
-      ),
+        : note(ui.eqIdle),
+      peak
+        ? note(
+          peakReviewMessage(peak),
+        )
+        : recommendation == null
+        ? null
+        : note(bassReviewMessage(op.parameters.lowEndReliance)),
+      peak
+        ? note(
+          state.eq[b.id] == null ? ui.peakGuide : ui.manualGuide,
+        )
+        : null,
     );
   }
-  out.push(header("02", "클릭·짧은 잡음", "검출된 후보별 적용"));
+  out.push(
+    header("noise"),
+  );
   if (!b) out.push(row(empty(), noProposal()));
   else {
     const found = new Map(
       [...b.noise.clicks, ...b.noise.bursts].map((x) => [x.id, x]),
     );
-    if (b.noise.burstReview) {
-      const { minimumScore, detectedCount, reviewCount } = b.noise.burstReview;
-      out.push(row(
-        info(
-          "마이크로 버스트",
-          note(
-            "검출 " + detectedCount + "개 · 검토 표시 " + reviewCount + "개",
-          ),
-        ),
-        note(
-          "검출 점수 " + num(minimumScore) +
-            " 이상만 표시 · 음악 성분일 수 있어.",
-        ),
-      ));
-    }
     for (const type of ["declick", "microburst"]) {
+      const candidatesOfType = all(type);
       candidates(
         state,
         api,
         type,
-        all(type),
+        candidatesOfType,
         (op) => {
           const detection = found.get(op.id);
           return info(
-            types[type],
-            note(
-              interval(detection.range) +
-                (type === "microburst" ? " · 검출 점수 " : " · 신뢰도 ") +
-                (typeof detection.confidence === "number"
-                  ? num(detection.confidence)
-                  : detection.confidence),
-            ),
-            details("검출값", detection),
+            interval(detection.range),
+            note(noiseEvidence(detection, b.info.channels).join(" / ")),
+            details(ui.detection, detection),
           );
         },
         null,
         out,
+        type === "microburst"
+          ? text.reviewCount(candidatesOfType.length)
+          : undefined,
       );
     }
     out.push(
       row(
         info(
-          "스펙트럼 잡음",
-          note(
-            b.noise.spectral.status === "unavailable"
-              ? "측정 불가"
-              : "지속성 잔류 성분",
-          ),
-          details("잡음 분석값", b.noise.spectral),
+          noiseFindingLabels.spectral_noise[0],
+          spectralNoiseEvidence(b.noise.spectral).map(note),
+          details(ui.noiseData, b.noise.spectral),
         ),
         operation(state, api, single("spectral_denoise")),
       ),
     );
   }
   out.push(
-    header("03", "서브소닉", null),
+    header("subsonic"),
     row(
       b
         ? info(
-          "초저역",
+          text.sub,
           note(num(b.spectrum.subsonicDbfs, "dBFS")),
           b.spectrum.lowEndReliance == null ? null : note(
-            "저역 의존도 " + num(b.spectrum.lowEndReliance * 100, "%", 1),
+            text.lowEnd + " " + num(b.spectrum.lowEndReliance * 100, "%", 1),
           ),
         )
         : empty(),
       operation(state, api, single("subsonic")),
     ),
   );
-  out.push(
-    header(
-      "04",
-      "국소 레벨 변동",
-      b
-        ? field(
-          "미리보기 강도",
-          pick(strengths, state.curve, api.curve, false, "curve"),
-        )
-        : null,
-    ),
-  );
+  out.push(header("leveler"));
   if (!b) out.push(row(empty(), noProposal()));
   else {
     const curve = b.leveler.curves[state.curve];
+    const previewScale = b.leveler.curves.strong.reduce(
+      (max, gainDb) => Math.max(max, Math.abs(gainDb)),
+      1,
+    );
     const segments = b.leveler.segments[state.curve] ?? [];
     const totalDuration = segments.reduce(
       (total, segment) => total + segment.durationSec,
@@ -460,48 +543,81 @@ function renderGroups(state, api) {
     );
     out.push(
       row(
-        info(
-          "레벨러 분석",
-          note(
-            "게인 조절 구간 " + segments.length + "개 · 총 " +
-              time(totalDuration, 1),
+        h(
+          "div",
+          { class: "leveler-analysis" },
+          info(
+            ui.originalPeak,
+            note(
+              ui.peakGuideChart,
+            ),
+            drawLine(
+              b.leveler.envelopeDb,
+              "curve-canvas",
+              ui.peakChart,
+              "curve",
+            ),
+            details(ui.window, {
+              windowSec: b.leveler.windowSec,
+              hopSec: b.leveler.hopSec,
+              targetDb: b.leveler.targetDb,
+              risk: b.leveler.risk,
+            }),
           ),
-          note("같은 방향으로 이어지는 조절은 한 구간으로 묶어."),
-          drawLine(
-            b.leveler.envelopeDb,
-            "curve-canvas",
-            "시간별 입력 엔벨로프",
-            "curve",
+          info(
+            ui.preview,
+            h(
+              "div",
+              { class: "control-group" },
+              field(
+                ui.fullPreview,
+                pick(
+                  { weak: ui.step1, medium: ui.step2, strong: ui.step3 },
+                  state.curve,
+                  api.curve,
+                  false,
+                  "curve",
+                ),
+              ),
+            ),
+            note(
+              ui.previewGuide,
+            ),
+            drawLine(
+              curve ?? [],
+              "curve-canvas",
+              ui.gainChart,
+              "curve",
+              previewScale,
+            ),
+            note(
+              ui.previewCount(segments.length, time(totalDuration, 1)),
+            ),
           ),
-          details("분석 창", {
-            windowSec: b.leveler.windowSec,
-            hopSec: b.leveler.hopSec,
-            targetDb: b.leveler.targetDb,
-            risk: b.leveler.risk,
-          }),
         ),
-        info(
-          "게인 곡선 미리보기",
-          drawLine(curve ?? [], "curve-canvas", "레벨러 게인 곡선", "curve"),
-        ),
+        null,
       ),
     );
+    const levelerOps = all("leveler");
     candidates(
       state,
       api,
       "leveler",
-      all("leveler"),
-      (op) =>
-        info(
-          "레벨러 후보",
-          note(interval(op.range)),
-          note(num(op.range.endSec - op.range.startSec, "초")),
-          note("의도적인 고조일 수 있어."),
-          details(
-            "구간별 검출값",
-            b.leveler.segments.strong.find((seg) => seg.id === op.id),
-          ),
-        ),
+      levelerOps,
+      (op) => {
+        const strength = current(state, op).strength;
+        const range = op.parameters.ranges[strength];
+        const evidence = op.parameters.evidence?.[strength];
+        return info(
+          interval(range),
+          evidence
+            ? note(
+              levelContrast(evidence),
+            )
+            : null,
+          details(ui.segmentData, evidence),
+        );
+      },
       (op) => {
         const sel = current(state, op),
           range = op.parameters.ranges[sel.strength],
@@ -513,160 +629,15 @@ function renderGroups(state, api) {
         return drawLine(
           curve,
           "curve-canvas",
-          "구간별 " + strengths[sel.strength] + " 게인 곡선",
+          ui.curve(strengths[sel.strength]),
           "curve",
         );
       },
       out,
+      text.correctionCount(levelerOps.length),
     );
   }
-  const items = (group, keys) =>
-    b ? keys.map((key) => note(metric(key, b[group]))) : empty();
-  out.push(
-    header("05", "다이내믹", null),
-    row(
-      info(
-        "다이내믹 측정",
-        items("dynamics", ["dr", "plrDb", "crestFactorDb"]),
-        items("loudness", ["loudnessRangeLu"]),
-      ),
-      operation(state, api, single("compressor")),
-    ),
-  );
-  const width = single("stereo_width"), bass = single("bass_mono");
-  out.push(
-    header("06", "스테레오", null),
-    row(
-      info(
-        "스테레오·모노 호환성",
-        items("stereo", ["width", "correlation", "balanceDb", "monoLossDb"]),
-      ),
-      h(
-        "div",
-        null,
-        field(
-          "폭 배율",
-          numeric(state.width, { min: .8, max: 1.2, step: .01 }, api.width, {
-            disabled: disabled || b?.info.channels !== 2,
-            "data-key": "width",
-          }),
-        ),
-        width ? operation(state, api, width) : null,
-        bass ? operation(state, api, bass) : null,
-        !width && !bass ? noProposal() : null,
-      ),
-    ),
-  );
-  const norm = single("normalize"), limit = single("limiter");
-  out.push(
-    header("07", "음량 및 피크", null),
-    row(
-      info(
-        "원본 음량",
-        items("loudness", [
-          "integratedLufs",
-          "truePeakDbtp",
-          "samplePeakDbfs",
-          "rmsDbfs",
-        ]),
-        items("qc", [
-          "hardClipEvents",
-          "longestHardClipRun",
-          "clipEvents",
-          "dcOffsetDbfs",
-        ]),
-        b?.qc.hardClipExamples?.length
-          ? h(
-            "details",
-            null,
-            h("summary", null, "풀스케일 반복 구간 청취"),
-            table(
-              ["시간", "채널", "연속 샘플", "청취"],
-              b.qc.hardClipExamples.map((example) => [
-                interval(example),
-                b.info.channels === 1
-                  ? "모노"
-                  : example.channel === 0
-                  ? "L"
-                  : "R",
-                String(example.samples),
-                button("청취", () => api.listen(example), {
-                  class: "text-button",
-                }),
-              ]),
-            ),
-          )
-          : null,
-      ),
-      h(
-        "div",
-        null,
-        h(
-          "div",
-          { class: "control-group" },
-          field(
-            "목표",
-            pick(
-              {
-                auto: "음원 유형 기본값",
-                keep: "원본 유지",
-                "-18": "−18 LUFS",
-                "-16": "−16 LUFS",
-                "-14": "−14 LUFS",
-                "-12": "−12 LUFS",
-                "-10": "−10 LUFS",
-                custom: "직접 지정",
-              },
-              state.goal,
-              api.goal,
-              disabled,
-              "goal",
-            ),
-          ),
-          state.goal === "custom"
-            ? field(
-              "목표 LUFS",
-              numeric(
-                state.target,
-                { min: -40, max: -6, step: .1 },
-                api.target,
-                { disabled, "data-key": "target" },
-              ),
-            )
-            : null,
-          field(
-            "True Peak 상한",
-            numeric(
-              state.ceiling,
-              { min: -12, max: 0, step: .1 },
-              api.ceiling,
-              { disabled, "data-key": "peak" },
-            ),
-          ),
-        ),
-        norm
-          ? operation(
-            state,
-            api,
-            norm,
-            note(
-              "예상 게인 " + signed(norm.parameters.expectedGainDb) +
-                " · 예상 " + num(norm.parameters.estimatedLufs, "LUFS"),
-            ),
-          )
-          : noProposal(),
-        note(
-          "Suno에서 만들었고 리마스터하지 않은 곡은 기본 목표 음량으로 −14 LUFS를 권장해.",
-        ),
-        check("리미팅 제안 허용", state.allowLimit, api.allowLimit, {
-          disabled,
-          "data-key": "allowLimit",
-        }),
-        limit ? operation(state, api, limit) : null,
-      ),
-    ),
-  );
-  out.push(header("08", "국소 음색 변화", null));
+  out.push(header("local-tone"));
   if (!b) out.push(row(empty(), noProposal()));
   else {
     const events = new Map(b.discontinuities.map((x) => [x.id, x]));
@@ -678,29 +649,28 @@ function renderGroups(state, api) {
       (op) => {
         const event = events.get(op.findingIds[0]);
         return info(
-          time(event.timeSec, 3) + " · " +
-            num(event.rawScore, "/ " + event.scoreScale[1]),
-          note(event.types.join(" · ") + " · " + event.confidence),
+          labelDetection(event),
+          note(spectralChangeScore(event)),
+          note(changeDescription(event)),
           note(
-            "검출 창 " + interval(event.detectionRange) + " · 영향 " +
-              interval(event.affectedRange),
+            detectionRanges(event),
           ),
-          button("이 시점 청취", () => api.listenAt(event.timeSec), {
+          button(ui.listenHere, () => api.listenAt(event.timeSec), {
             class: "text-button",
           }),
           table(
-            ["대역", "에너지 변화"],
+            [ui.band, ui.energyDelta],
             event.displayBands.map(
               (b) => [names[b.id] ?? b.id, signed(b.changeDb)],
             ),
           ),
-          details("변화 근거", event),
+          details(ui.evidence, event),
         );
       },
       (op) => {
         const event = events.get(op.findingIds[0]);
         if (!op.parameters.bands.length) {
-          return note("보정 가능한 잔류 대역이 확인되지 않았어.");
+          return note(ui.noBand);
         }
         const suggestion = event.rangeSuggestion;
         const draft = suggestion?.range;
@@ -712,40 +682,33 @@ function renderGroups(state, api) {
         const start = numeric(
           +(value?.startSec ?? event.timeSec).toFixed(3),
           { min: 0, max: b.info.durationSec, step: .001 },
-          () => {},
-          { disabled },
+          (input) => input.setCustomValidity(""),
+          { disabled, required: true },
         );
         const end = numeric(
           value ? +value.endSec.toFixed(3) : "",
           { min: 0, max: b.info.durationSec, step: .001 },
-          () => {},
-          { disabled },
+          (input) => input.setCustomValidity(""),
+          { disabled, required: true },
         );
-        const boundary = {
-          scan_limit: "분석한 범위의 끝",
-          track_end: "음원의 끝에 근접",
-          insufficient_signal: "끝 이후 신호가 약해",
-          contrast_not_confirmed: "끝 이후 같은 대역 변화가 확인되지 않아",
-        };
         return h(
           "div",
-          null,
+          { class: "local-eq-range" },
           draft
             ? h(
               "div",
               null,
               note(
-                "청취 구간 제안 " + interval(draft) + " · " +
-                  boundary[suggestion.stopReason],
+                suggestedRange(suggestion),
               ),
               h(
                 "div",
                 { class: "control-group" },
-                button("제안 구간 듣기", () => api.listen(draft), {
+                button(ui.listenSuggestion, () => api.listen(draft), {
                   "data-key": op.id + ":suggested-listen",
                 }),
                 button(
-                  "제안 범위 사용",
+                  suggestedInUse ? ui.usingSuggestion : ui.useSuggestion,
                   () => api.confirmRange(event.id, draft),
                   {
                     disabled: disabled || suggestedInUse,
@@ -754,15 +717,27 @@ function renderGroups(state, api) {
                 ),
               ),
             )
-            : note("연속해서 확인할 수 있는 청취 구간이 부족해."),
+            : note(ui.insufficientRange),
           h(
-            "div",
-            { class: "control-group" },
-            field("시작(초)", start),
-            field("끝(초)", end),
-            button("입력 범위 확인", () => api.range(event.id, start, end), {
-              disabled,
-            }),
+            "details",
+            { open: !draft },
+            h("summary", null, ui.customRange),
+            h(
+              "div",
+              { class: "control-group" },
+              field(ui.start, start),
+              field(ui.end, end),
+              button(
+                ui.useInput,
+                () => api.range(event.id, start, end),
+                {
+                  disabled,
+                },
+              ),
+            ),
+          ),
+          note(
+            op.range ? ui.chosenRange(interval(op.range)) : ui.selectRange,
           ),
         );
       },
@@ -779,80 +754,271 @@ function renderGroups(state, api) {
           h(
             "details",
             null,
-            h("summary", null, "그 밖의 변화 " + other.length + "건"),
+            h("summary", null, text.other(other.length)),
             other.map((event) =>
               h(
                 "div",
                 { class: "row-line" },
-                time(event.timeSec, 3) + " · " + num(event.rawScore, "/10") +
-                  " · " + event.anomalyLevel,
-                button("청취", () => api.listenAt(event.timeSec), {
+                time(event.timeSec, 3) + " / " + spectralChangeScore(event),
+                button(ui.listen, () => api.listenAt(event.timeSec), {
                   class: "text-button",
                 }),
               )
             ),
           ),
-          note("현재 분석의 보정 제안에 포함되지 않은 변화"),
+          note(ui.excludedChanges),
         ),
       );
     }
   }
+  const items = (group, keys) =>
+    b ? keys.map((key) => note(metric(key, b[group]))) : empty();
+  out.push(
+    header("dynamics"),
+    row(
+      info(
+        ui.dynamics,
+        items("dynamics", ["dr", "plrDb", "crestFactorDb"]),
+        items("loudness", ["loudnessRangeLu"]),
+      ),
+      operation(state, api, single("compressor")),
+    ),
+  );
+  const bass = single("bass_mono");
+  const stereoControlsDisabled = disabled || b?.info.channels !== 2;
+  out.push(
+    header("stereo"),
+    row(
+      info(
+        ui.stereo,
+        items("stereo", ["width", "correlation", "balanceDb", "monoLossDb"]),
+      ),
+      h(
+        "div",
+        null,
+        h(
+          "div",
+          { class: "operation-head" },
+          check(types.stereo_width, state.widthEnabled, api.enableWidth, {
+            disabled: stereoControlsDisabled,
+            "data-key": "stereo-width:on",
+          }),
+        ),
+        h(
+          "div",
+          { class: "control-group" },
+          field(
+            text.width,
+            numeric(state.width, { min: .8, max: 1.2, step: .01 }, api.width, {
+              disabled: stereoControlsDisabled || !state.widthEnabled,
+              "data-key": "width",
+            }),
+          ),
+          state.widthEnabled ? note(ui.unityWidth) : null,
+        ),
+        bass ? operation(state, api, bass) : null,
+      ),
+    ),
+  );
+  const norm = single("normalize"), limit = single("limiter");
+  out.push(
+    header("loudness"),
+    row(
+      info(
+        ui.originalLevel,
+        items("loudness", [
+          "integratedLufs",
+          "truePeakDbtp",
+          "samplePeakDbfs",
+          "rmsDbfs",
+        ]),
+        items("qc", [
+          "hardClipEvents",
+          "longestHardClipRun",
+          "clipEvents",
+          "dcOffsetDbfs",
+        ]),
+        b?.qc.hardClipExamples?.length
+          ? h(
+            "details",
+            null,
+            h("summary", null, ui.listenClip),
+            table(
+              [ui.time, ui.channel, ui.samples, ui.listen],
+              b.qc.hardClipExamples.map((example) => [
+                interval(example),
+                b.info.channels === 1
+                  ? noiseText.mono
+                  : example.channel === 0
+                  ? "L"
+                  : "R",
+                String(example.samples),
+                button(ui.listen, () => api.listen(example), {
+                  class: "text-button",
+                }),
+              ]),
+            ),
+          )
+          : null,
+      ),
+      h(
+        "div",
+        null,
+        h(
+          "div",
+          { class: "control-group" },
+          field(
+            text.target,
+            pick(
+              {
+                auto: reasons.SUNO_ORIGINAL_SUGGESTION,
+                keep: text.keep,
+                "-18": "−18 LUFS",
+                "-16": "−16 LUFS",
+                "-14": "−14 LUFS",
+                "-12": "−12 LUFS",
+                "-10": "−10 LUFS",
+                custom: ui.custom,
+              },
+              state.goal,
+              api.goal,
+              disabled,
+              "goal",
+            ),
+          ),
+          state.goal === "custom"
+            ? field(
+              ui.targetLufs,
+              numeric(
+                state.target,
+                { min: -40, max: -6, step: .1 },
+                api.target,
+                { disabled, "data-key": "target" },
+              ),
+            )
+            : null,
+          field(
+            text.peakCeiling,
+            numeric(
+              state.ceiling,
+              { min: -12, max: 0, step: .1 },
+              api.ceiling,
+              { disabled, "data-key": "peak" },
+            ),
+          ),
+        ),
+        norm
+          ? operation(
+            state,
+            api,
+            norm,
+            note(
+              estimatedGain(norm.parameters),
+            ),
+          )
+          : noProposal(),
+        note(
+          ui.targetHelp,
+        ),
+        check(
+          reasons.EXPLICIT_LIMITING_ALLOWED,
+          state.allowLimit,
+          api.allowLimit,
+          {
+            disabled,
+            "data-key": "allowLimit",
+          },
+        ),
+        limit
+          ? operation(
+            state,
+            api,
+            limit,
+            note(
+              text.peakReduction + " " +
+                num(limit.parameters.maxReductionDb, "dB", 0),
+            ),
+          )
+          : null,
+      ),
+    ),
+  );
   if (b) {
     out.push(
-      header("extra", "추가 분석", null),
+      header("extra"),
       row(
         h(
           "div",
           null,
-          details("스펙트럼 특성", b.spectrum.descriptors),
-          details("스테레오 대역", b.stereo.bands),
-          details("다이내믹스 타임라인", b.dynamics.timeline),
-          details("무음·DC·클리핑", b.qc),
-          details("피치 분석", b.pitch),
+          details(ui.spectrum, b.spectrum.descriptors),
+          details(ui.stereoBands, b.stereo.bands),
+          details(ui.dynamicsTimeline, b.dynamics.timeline),
+          details(ui.qc, b.qc),
+          details(ui.pitch, b.pitch),
         ),
-        note("읽기 전용 측정값"),
+        note(ui.readOnlyMetrics),
       ),
     );
   }
   return out;
 }
 export function assessment(state) {
+  const help = $("assessment-help");
+  if (!help.childElementCount) {
+    help.append(infoTooltip(
+      "assessment-judgments",
+      ui.assessmentHelp,
+      h(
+        "span",
+        { class: "assessment-judgment-list" },
+        h("strong", { class: "assessment-tooltip-title" }, text.assessment),
+        h("span", null, ui.firstMatch),
+        Object.entries(assessmentDescriptions).map(([status, description]) =>
+          h(
+            "span",
+            null,
+            h("strong", null, judgments[status]),
+            " / " + description,
+          )
+        ),
+      ),
+    ));
+  }
   const a = state.assessment;
   if (!a) {
     $("assessment").removeAttribute("data-status");
-    $("assessment-title").textContent = "종합 판정";
-    $("assessment-summary").textContent =
-      "WAV를 불러와 분석을 시작하면 아래에서 음량, 음색, 보정 가능성을 확인할 수 있어.";
+    $("assessment-title").textContent = text.assessment;
+    $("assessment-summary").textContent = ui.intro;
     $("assessment-reasons").replaceChildren();
     return;
   }
   $("assessment").dataset.status = a.status;
   $("assessment-title").textContent = judgments[a.status] ?? a.status;
-  $("assessment-summary").textContent = a.findingIds.length
-    ? "판정 근거 " + a.findingIds.length + "개"
-    : "판정에 사용된 추가 보정 근거가 없어.";
+  $("assessment-summary").textContent = text.basis(a.findingIds.length);
   $("assessment-reasons").replaceChildren(
     ...state.before.findings.filter((x) => a.findingIds.includes(x.id)).map(
-      (f) =>
-        h(
+      (f) => {
+        const section = findingSections[f.type];
+        return h(
           "p",
           null,
-          f.message,
-          " · " + (findingSeverity[f.severity] ?? f.severity),
-          f.range ? " · " + interval(f.range) : "",
-          findingSections[f.type]
+          findingLine(f, state.before),
+          section
             ? h("a", {
               class: "finding-link",
-              href: "#analysis-section-" + findingSections[f.type],
+              href: "#analysis-section-" + section,
               onclick: (event) => {
                 event.preventDefault();
-                showFindingSection(findingSections[f.type]);
+                showFindingSection(section);
               },
-            }, findingSections[f.type] + "번 섹션 보기")
+            }, ui.sectionLink(sectionNumber(section)))
             : null,
-        ),
+        );
+      },
     ),
-    a.cautions.length ? note(a.cautions.join(" · ")) : "",
+    a.cautions.length
+      ? note(a.cautions.map((code) => issues[code] ?? code).join(" / "))
+      : "",
   );
 }
 export function workspace(state, api) {
@@ -864,20 +1030,29 @@ export function workspace(state, api) {
     else collapsed.add(group.dataset.section);
   }
   const bySection = new Map();
+  const noiseCounts = new Map();
   for (const finding of state.before?.findings ?? []) {
     const section = findingSections[finding.type];
-    if (!section) continue;
+    if (!section || finding.type === "level_variation") continue;
+    if (section === "noise") {
+      noiseCounts.set(finding.type, (noiseCounts.get(finding.type) ?? 0) + 1);
+    }
     const flags = bySection.get(section) ?? { count: 0, issue: false };
     flags.count++;
     flags.issue ||= finding.severity === "severe" ||
       finding.severity === "moderate";
     bySection.set(section, flags);
   }
-  const groups = [];
+  const noiseSummary = Object.entries(noiseFindingLabels)
+    .filter(([type]) => noiseCounts.has(type))
+    .map(([type, [label, unit]]) => label + " " + noiseCounts.get(type) + unit)
+    .join(" / ");
+  const groups = new Map();
   let group;
   for (const entry of renderGroups(state, api)) {
     if (entry.section) {
-      const { section, title, controls } = entry;
+      const { section, controls } = entry;
+      const title = sectionTitles[section];
       const flags = bySection.get(section);
       group = h(
         "details",
@@ -890,14 +1065,23 @@ export function workspace(state, api) {
         h(
           "summary",
           { class: "fold-heading" },
-          section === "extra" ? null : h("span", { class: "number" }, section),
+          section === "extra"
+            ? null
+            : h("span", { class: "number" }, sectionNumber(section)),
           h("span", { class: "fold-title" }, title),
+          infoTooltip(
+            "analysis-source-" + section,
+            ui.method(title),
+            sectionSources[section],
+          ),
           flags
             ? h(
               "span",
               { class: "section-flag " + (flags.issue ? "issue" : "check") },
               h("span", { "aria-hidden": "true" }, "★"),
-              (flags.issue ? "주의 " : "청취 확인 ") + flags.count,
+              section === "noise"
+                ? noiseSummary
+                : ui.flag(flags.issue, flags.count),
             )
             : null,
         ),
@@ -905,12 +1089,14 @@ export function workspace(state, api) {
       if (controls) {
         group.append(row(null, h("div", { class: "control-group" }, controls)));
       }
-      groups.push(group);
+      groups.set(section, group);
     } else {
       group.append(entry);
     }
   }
-  target.replaceChildren(...groups);
+  target.replaceChildren(
+    ...sectionOrder.map((section) => groups.get(section)).filter(Boolean),
+  );
   if (focus) {
     Array.from($("analysis-rows").querySelectorAll("[data-key]")).find((x) =>
       x.dataset.key === focus
@@ -931,7 +1117,7 @@ export function timeline(
   const wave = h(
     "div",
     { class: "track-space wave" },
-    drawLine(meta.waveform, "waveform", "음원 피크 파형"),
+    drawLine(meta.waveform, "waveform", ui.waveform),
     cursor,
   );
   wave.addEventListener("click", (e) => {
@@ -944,7 +1130,11 @@ export function timeline(
     h(
       "div",
       { class: "track" },
-      h("div", { class: "track-name" }, actual ? "출력 파형" : "원본 파형"),
+      h(
+        "div",
+        { class: "track-name" },
+        actual ? ui.outputWave : ui.originalWave,
+      ),
       wave,
     ),
   );
@@ -962,13 +1152,13 @@ export function timeline(
         : op.requiresReview
         ? "review"
         : "excluded";
-      const text = types[type] + " · " +
-        (range ? interval(range) : time(position, 3) + " · 범위 미확인");
+      const markerLabel = types[type] + " / " +
+        (range ? interval(range) : time(position, 3) + " / " + ui.noRange);
       const marker = button(" ", () => callbacks.marker(op, range, position), {
         class: "mark " + disposition + (active === op.id ? " active" : ""),
         "data-kind": type,
-        title: text,
-        "aria-label": text,
+        title: markerLabel,
+        "aria-label": markerLabel,
       });
       marker.style.left = (100 * position / meta.durationSec) + "%";
       if (range) {
@@ -983,7 +1173,7 @@ export function timeline(
       h(
         "div",
         { class: "track" },
-        h("div", { class: "track-name" }, types[type] + " · " + marks.length),
+        h("div", { class: "track-name" }, types[type] + " / " + marks.length),
         track,
       ),
     );
@@ -1002,98 +1192,81 @@ export function timeline(
     h(
       "p",
       { class: "legend" },
-      actual
-        ? "채운 마커 · 실제 적용 범위"
-        : "채운 마커 · 적용 예정 / 점선 · 미선택 / 빗금 · 청취 검토",
+      actual ? ui.actualLegend : ui.planLegend,
     ),
   );
 }
 export function compareTable(comparison) {
-  const models = Object.entries(labels).map(([key, [label, unit]]) => {
-    const item = comparison[key] ?? comparison.stereo?.[key] ?? {};
-    return [
-      label,
-      num(item.before, unit),
-      num(item.after, unit),
-      signed(item.delta, key === "integratedLufs" ? "LU" : unit),
-      judgments[item.status] ?? item.status ?? "측정 불가",
-    ];
-  });
-  return table(["측정값", "원본", "출력", "변화", "판정"], models);
+  return table(text.comparisonHeaders, comparisonRows(comparison));
 }
 export function resultBody(report) {
   const { verification: v, appliedOperations: ops, encoding } = report;
-  if (!v) return note("검증 결과가 없어.");
+  if (!v) return note(text.noVerification);
   const result = h("div", null);
-  if (v.target) {
-    result.append(
-      note(
-        "목표 " + num(v.target.requestedLufs, "LUFS") + " · " +
-          num(v.target.measuredLufs, "LUFS") + " · " +
-          (judgments[v.target.targetStatus] ?? v.target.targetStatus) +
-          " / 상한 " + num(v.target.ceilingDbtp, "dBTP") + " · " +
-          num(v.target.measuredTruePeakDbtp, "dBTP") + " · " +
-          (judgments[v.target.truePeakStatus] ?? v.target.truePeakStatus),
-      ),
-    );
-  }
-  if (encoding) {
-    result.append(
-      note(
-        encoding.bitDepth + "비트 " + encoding.encoding + " · 클리핑 " +
-          encoding.clippedSamples + "샘플",
-      ),
-    );
-  }
-  if (v.issues.length) {
-    result.append(h(
-      "ul",
-      null,
-      v.issues.map((issue) =>
-        h("li", null, issue.code, issue.message ? " · " + issue.message : null)
-      ),
-    ));
-  }
   if (ops.length) {
     result.append(
-      h("h3", null, "실제 적용 범위"),
+      h("h3", null, text.applied),
       table(
-        ["보정", "요청 범위", "실제 범위", "결과"],
-        ops.map(
-          (op) => [
-            types[op.type],
-            interval(op.requestedRange),
-            op.actualRange ? interval(op.actualRange) : "—",
+        text.appliedHeaders,
+        ops.map((op) => {
+          const [type, range, detail] = appliedRow(
+            op,
+            v.comparison,
+            report.before?.info.channels,
+          );
+          return [
+            type,
+            range,
             h(
               "div",
               null,
-              op.applied ? strengths[op.strength] + " · 적용" : op.reason,
-              details("실제 설정값", op.actualSettings),
+              detail,
+              details(ui.actualSettings, {
+                requestedRange: op.requestedRange,
+                ...op.actualSettings,
+              }),
             ),
-          ],
-        ),
+          ];
+        }),
       ),
+    );
+  }
+  if (v.target) {
+    result.append(
+      h("h3", null, text.verified),
+      table(text.verifyHeaders, targetRows(v.target)),
+    );
+  }
+  if (encoding) result.append(note(encodingLine(encoding)));
+  if (v.issues.length) {
+    result.append(
+      h("ul", null, v.issues.map((issue) => h("li", null, issueLine(issue)))),
     );
   }
   if (v.comparison) {
     const comparison = v.comparison;
-    result.append(compareTable(comparison));
+    const measurements = h(
+      "details",
+      null,
+      h("summary", null, text.comparison),
+      compareTable(comparison),
+    );
     for (
-      const [title, bands] of [["표시 대역", comparison.displayBands], [
-        "상세 대역",
+      const [title, bands] of [[ui.displayBands, comparison.displayBands], [
+        ui.detail,
         comparison.detailedBands,
       ]]
     ) {
-      result.append(
+      measurements.append(
         h(
           "details",
           null,
-          h("summary", null, title + " 전후 변화"),
+          h("summary", null, ui.changes(title)),
           table(
-            ["대역", "원본 dBFS", "출력 dBFS", "레벨 Δ", "음색 Δ"],
+            [ui.band, ui.originalDb, ui.outputDb, ui.levelDelta, ui.toneDelta],
             bands.map(
               (x) => [
-                x.id,
+                names[x.id] ?? x.id,
                 num(x.before),
                 num(x.after),
                 signed(x.delta),
@@ -1104,9 +1277,10 @@ export function resultBody(report) {
         ),
       );
     }
+    result.append(measurements);
     if (comparison.discontinuities.length || comparison.newFindings.length) {
       result.append(
-        details("국소 변화 검증", {
+        details(ui.localVerification, {
           tracked: comparison.discontinuities,
           newFindings: comparison.newFindings,
         }),
@@ -1116,89 +1290,11 @@ export function resultBody(report) {
   return result;
 }
 export function formatted(report) {
-  const result = h(
-    "div",
-    null,
-    note(
-      "Sugar Master " + report.engineVersion + " · 분석 " +
-        report.algorithmVersion,
-    ),
-  );
-  for (
-    const [title, analysis] of [["원본 분석", report.before], [
-      "출력 분석",
-      report.after,
-    ]]
-  ) {
-    if (!analysis) continue;
-    result.append(
-      h("h3", null, title),
-      note(
-        analysis.info.sampleRate + " Hz · " + analysis.info.channels +
-          "채널 · " + time(analysis.info.durationSec, 3),
-      ),
-      note(
-        [
-          "integratedLufs",
-          "samplePeakDbfs",
-          "truePeakDbtp",
-          "rmsDbfs",
-          "loudnessRangeLu",
-        ].map((k) => metric(k, analysis.loudness)).join(" · "),
-      ),
-      note(
-        ["dr", "plrDb", "crestFactorDb"].map((k) =>
-          metric(k, analysis.dynamics)
-        ).join(" · "),
-      ),
-      note(
-        ["width", "correlation", "balanceDb", "monoLossDb"].map((k) =>
-          metric(k, analysis.stereo)
-        ).join(" · "),
-      ),
-      table(
-        ["주파수 대역", "에너지"],
-        analysis.spectrum.displayBands.map((b) => [b.id, num(b.dbfs, "dBFS")]),
-      ),
-      h(
-        "details",
-        null,
-        h("summary", null, "분석 소견 " + analysis.findings.length + "개"),
-        analysis.findings.map((f) =>
-          note(f.message + (f.range ? " · " + interval(f.range) : ""))
-        ),
-      ),
-    );
+  const result = h("div", null);
+  for (const { title, lines, headers, rows } of reportSections(report)) {
+    result.append(h("h3", null, title));
+    for (const line of lines) result.append(note(line));
+    if (rows?.length) result.append(table(headers, rows));
   }
-  if (report.assessment) {
-    result.append(
-      h(
-        "h3",
-        null,
-        judgments[report.assessment.status] ?? report.assessment.status,
-      ),
-      note(report.assessment.findingIds.join(" · ") || "추가 판정 근거 없음"),
-    );
-  }
-  if (report.proposal) {
-    result.append(
-      h(
-        "details",
-        null,
-        h(
-          "summary",
-          null,
-          "보정 제안 " + report.proposal.operations.length + "개",
-        ),
-        note("선택 " + (report.plan?.operations.length ?? 0) + "개"),
-        details("제안 및 선택 범위", {
-          proposed: report.proposal.operations,
-          chosen: report.plan?.operations ?? [],
-        }),
-      ),
-    );
-  }
-  if (report.verification) result.append(resultBody(report));
-  else result.append(note("보정 및 출력 검증은 아직 실행하지 않았어."));
   return result;
 }
