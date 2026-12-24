@@ -1,3 +1,4 @@
+import { exportName } from "../src/reports/filename.js";
 import { cli, sources, usage } from "../src/i18n/index.js";
 import { join, parse, resolve } from "node:path";
 import {
@@ -38,9 +39,8 @@ async function resolveInput(path) {
 }
 
 async function writeLog(path, text) {
-  const base = path.replace(/\.wav$/i, "") + ".sugar-master";
   for (let index = 1;; index++) {
-    const logPath = base + (index === 1 ? "" : "." + index) + ".log";
+    const logPath = exportName(path, "before", "log", index);
     try {
       await Deno.writeTextFile(logPath, text, { createNew: true });
       return logPath;

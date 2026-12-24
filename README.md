@@ -19,13 +19,26 @@ deno run --allow-read --allow-write tools/cli.js analyze --source-type suno_orig
 deno run --allow-read --allow-write tools/cli.js analyze -s mastered "track 1.wav" "track 2.wav"
 ```
 
-`--source-type` 또는 `-s`로 지정한 음원 유형은 한 번에 입력한 모든 파일에 적용돼. 분석 결과는 터미널과 각 WAV 옆의 `.sugar-master.log` 파일에 기록해.
+`--source-type` 또는 `-s`로 지정한 음원 유형은 한 번에 입력한 모든 파일에 적용돼. 분석 결과는 터미널과 각 WAV 옆의 `.sugar-master.analysis.log` 파일에 기록해. 같은 이름이 있으면 확장자 앞에 `.2`, `.3` 순으로 번호를 붙여.
 
 | 값 | 음원 유형 | 기본 목표 음량 |
 |---|---|---|
 | `suno_original` | Suno에서 만들고 리마스터하지 않은 곡 | −14 LUFS |
 | `mastered` | 이미 리마스터한 곡 | 원본 유지 |
 | `unknown` (기본값) | 유형을 모르는 곡 | 원본 유지 |
+
+## 저장 파일명
+
+웹과 CLI에서 원본 `곡명.wav`의 이름을 아래와 같이 사용해. 웹 보고서는 LOG와 JSON을 지원하고 CLI는 원본 분석 LOG를 저장해.
+
+| 내용 | 파일명 |
+|---|---|
+| 원본 분석과 보정 제안 | `곡명.sugar-master.analysis.log` |
+| 마스터링 통합 보고서 | `곡명.sugar-master.result.log` |
+| 출력 분석만 | `곡명.sugar-master.output.log` |
+| 마스터링한 WAV | `곡명.sugar-master.wav` |
+
+지속 잡음 완화 (experimental)는 기본으로 꺼져 있어. 고역의 심벌이나 잔향도 잡음으로 검출할 수 있으니 지속적인 잡음이 들릴 때만 선택해.
 
 ## 화면과 로그 문구 수정
 

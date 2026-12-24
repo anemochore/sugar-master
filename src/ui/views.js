@@ -1,3 +1,4 @@
+import { TONE_REVIEW_SCORE } from "../analyzers/discontinuity.js";
 import {
   appliedRow,
   comparisonRows,
@@ -28,8 +29,9 @@ import {
   metric,
   noiseEvidence,
   peakReviewMessage,
-  spectralChangeScore,
+  changeScores,
   spectralNoiseEvidence,
+  subsonicReference,
   suggestedRange,
 } from "../i18n/format.js";
 import { EQ_PEAK_REVIEW } from "../analyzers/balance.js";
@@ -64,6 +66,7 @@ const sectionNumber = (section) =>
 const { sectionSources, assessmentDescriptions, localEqStrengthHelp } =
   sectionHelp({
     THRESHOLDS,
+    TONE_REVIEW_SCORE,
     EQ_PEAK_REVIEW,
     BASS_REVIEW_GAIN_DB,
     signed,
@@ -520,9 +523,7 @@ function renderGroups(state, api) {
         ? info(
           text.sub,
           note(num(b.spectrum.subsonicDbfs, "dBFS")),
-          b.spectrum.lowEndReliance == null ? null : note(
-            text.lowEnd + " " + num(b.spectrum.lowEndReliance * 100, "%", 1),
-          ),
+          note(subsonicReference(b.spectrum)),
         )
         : empty(),
       operation(state, api, single("subsonic")),
@@ -641,16 +642,17 @@ function renderGroups(state, api) {
   if (!b) out.push(row(empty(), noProposal()));
   else {
     const events = new Map(b.discontinuities.map((x) => [x.id, x]));
+    const review = all("local_spectral_correction");
     candidates(
       state,
       api,
       "local_spectral_correction",
-      all("local_spectral_correction"),
+      review,
       (op) => {
         const event = events.get(op.findingIds[0]);
         return info(
           labelDetection(event),
-          note(spectralChangeScore(event)),
+          note(changeScores(event)),
           note(changeDescription(event)),
           note(
             detectionRanges(event),
@@ -742,33 +744,26 @@ function renderGroups(state, api) {
         );
       },
       out,
+      text.reviewChanges(review.length, TONE_REVIEW_SCORE),
     );
-    const other = b.discontinuities.filter((ev) =>
-      !all("local_spectral_correction").some((op) =>
-        op.findingIds.includes(ev.id)
-      )
-    );
-    if (other.length) {
-      out.push(
-        row(
-          h(
-            "details",
-            null,
-            h("summary", null, text.other(other.length)),
-            other.map((event) =>
-              h(
-                "div",
-                { class: "row-line" },
-                time(event.timeSec, 3) + " / " + spectralChangeScore(event),
-                button(ui.listen, () => api.listenAt(event.timeSec), {
-                  class: "text-button",
-                }),
-              )
-            ),
-          ),
-          note(ui.excludedChanges),
+    const reference = b.discontinuities.filter((event) => event.anomalyLevel === "low");
+    if (reference.length) {
+      out.push(row(
+        h(
+          "details",
+          { open: true },
+          h("summary", null, text.referenceChanges(reference.length, TONE_REVIEW_SCORE)),
+          table([...ui.scoreColumns, ui.listen], reference.map((event) => [
+            time(event.timeSec, 3),
+            num(event.changeScore),
+            num(event.rawScore),
+            button(ui.listen, () => api.listenAt(event.timeSec), {
+              class: "text-button",
+            }),
+          ])),
         ),
-      );
+        note(ui.referenceHint),
+      ));
     }
   }
   const items = (group, keys) =>
@@ -1072,7 +1067,11 @@ export function workspace(state, api) {
           infoTooltip(
             "analysis-source-" + section,
             ui.method(title),
-            sectionSources[section],
+            section === "local-tone" && state.before?.discontinuities.length
+              ? [sectionSources[section], ...state.before.discontinuities.map((event) =>
+                time(event.timeSec, 3) + " / " + changeScores(event)
+              )].join("\n")
+              : sectionSources[section],
           ),
           flags
             ? h(
@@ -1291,8 +1290,9 @@ export function resultBody(report) {
 }
 export function formatted(report) {
   const result = h("div", null);
-  for (const { title, lines, headers, rows } of reportSections(report)) {
-    result.append(h("h3", null, title));
+  for (const { title, lines, headers, rows, major } of reportSections(report)) {
+    if (major) result.append(h("hr", null));
+    result.append(h(major ? "h2" : "h3", null, title));
     for (const line of lines) result.append(note(line));
     if (rows?.length) result.append(table(headers, rows));
   }

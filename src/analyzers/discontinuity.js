@@ -3,6 +3,7 @@ import { cooperate } from "../core/audio.js";
 import { clamp, floorDb, quantile, robustLimit, runs, sortedQuantile } from "../core/math.js";
 
 const sum = values => values.reduce((a, b) => a + b, 0);
+export const TONE_REVIEW_SCORE = 5;
 const TIMESCALES = [.4, .8];
 const SPATIAL = ["width", "balanceDb", "correlation"];
 
@@ -168,7 +169,7 @@ function spectralStep(shared, time, duration) {
     }
   }
   if (!best) return null;
-  const rangeSuggestion = best.score >= 5
+  const rangeSuggestion = best.score >= TONE_REVIEW_SCORE
     ? estimateListeningRange(near, before, after, active, delta, octave, best, time, duration)
     : null;
   return { step: best, rangeSuggestion };
@@ -205,7 +206,7 @@ export async function analyzeDiscontinuity(shared, audio, config, options = {}) 
       detectionRange: { startSec: Math.max(0, group[0].timeSec - shared.hopSec / 2),
         endSec: Math.min(audio.duration, group.at(-1).timeSec + shared.hopSec / 2) },
       affectedRange: null, rangeStatus: "unconfirmed", rangeSuggestion, rawScore, scoreScale: [0, 10],
-      anomalyLevel: rawScore >= 5 ? "high" : "low", changeScore, confidence: widths.size === 2 ? "corroborated" : "singleScale",
+      anomalyLevel: rawScore >= TONE_REVIEW_SCORE ? "high" : "low", changeScore, confidence: widths.size === 2 ? "corroborated" : "singleScale",
       types: peak.types, levelChangeDb: peak.levelChangeDb,
       displayBands: config.displayBands.map(([id, lowHz, highHz], i) => ({ id, lowHz, highHz,
         changeDb: lowHz >= audio.sampleRate / 2 ? null : peak.displayChangesDb[i] })),

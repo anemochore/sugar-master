@@ -1,7 +1,7 @@
 export const types = {
   declick: "디클릭",
   microburst: "마이크로 버스트",
-  spectral_denoise: "지속 잡음 완화",
+  spectral_denoise: "지속 잡음 완화 (experimental)",
   equalizer: "밴드 EQ",
   residual_eq: "잔차 EQ",
   subsonic: "초저역 필터",
@@ -161,7 +161,7 @@ export const advice = {
   microburst:
     "앞뒤보다 고역이 잠깐 튀는 구간이야. 잡음인지 심벌이나 발음 소리인지 들어 봐.",
   spectral_noise:
-    "여러 구간에서 잡음과 비슷한 성분이 검출됐어. ‘쉬’ 하는 소리가 계속 들릴 때만 지속 잡음 완화를 시도해 봐. 심벌 소리나 잔향도 약해질 수 있으니 원본과 비교해 봐.",
+    "지속 잡음 완화는 기본으로 꺼져 있는 실험 기능이야. ‘쉬’ 하는 소리가 계속 들릴 때만 지속 잡음 완화를 시도해 봐. 심벌 소리나 잔향도 약해질 수 있으니 원본과 비교해 봐.",
   level_variation:
     "앞뒤 구간에 비해 음량이 잠깐 튀거나 꺼졌어. 의도적인 강약인지 들어 봐.",
   subsonic_energy:
@@ -172,8 +172,8 @@ export const advice = {
     "큰 소리와 평균 음량의 차이가 작아. 추가 압축을 피하는 게 좋아.",
 };
 export const bassReview = (gain, share, threshold) =>
-  "저역 컷 청취 제안 " + gain + " / 120 Hz 아래 비중 " + share +
-  " (청취 기준 " + threshold + ")";
+  "저역 컷 청취 제안 " + gain + " / 모노 전체 에너지 중 120 Hz 미만 비중 " + share +
+  " (" + threshold + " 초과 시 보정을 제안함)";
 export const peakReview = (frequency, gain, difference, matching, total) =>
   "청취 제안 " + frequency + " / " + gain + " / 양옆보다 평균 " + difference +
   " 높음 (" + matching + " / " + total + "구간)";
@@ -287,7 +287,7 @@ export const text = {
   none: "없음",
   assessment: "종합 판정",
   basis: (n) =>
-    n ? "판정 근거 " + n + "개" : "판정에 사용된 추가 보정 근거가 없어.",
+    n ? "판정 근거 " + n + "개" : "종합 판정에 영향을 준 문제는 검출되지 않았어.",
   version: (engine, algorithm) =>
     "Sugar Master " + engine + " / 분석 " + algorithm,
   audio: (rate, channels, duration) =>
@@ -304,6 +304,7 @@ export const text = {
   correctionCount: (n) => "보정 후보 " + n + "개",
   candidates: (n) => n ? n + "개 후보" : "탐지된 후보가 없어.",
   verified: "음량 및 피크 검증",
+  masteringResult: "마스터링 결과",
   applied: "실제 적용 범위",
   noVerification: "검증 결과가 없어.",
   pending: "보정 및 출력 검증은 아직 실행하지 않았어.",
@@ -322,15 +323,17 @@ export const text = {
   estimated: (gain, lufs) => "예상 게인 " + gain + " / 예상 " + lufs,
   levelContrast: (amount, louder) =>
     "앞뒤보다 " + amount + (louder ? " 이상 큼" : " 이상 작음"),
-  sub: "초저역",
-  lowEnd: "저역 의존도",
+  sub: "초저역 (20 Hz 미만)",
+  subReference: "비교 대역 (20–60 Hz)",
   band: "주파수 대역",
-  energy: "에너지",
+  energy: "에너지 / 가청 대역 내 비중 (채널별 에너지 평균)",
   detected: "검출 시점",
   detectionRange: "검출 창",
   affected: "영향 범위",
   suggestion: "청취 구간 제안",
-  other: (n) => "그 밖의 변화 " + n + "건",
+  reviewChanges: (n, threshold) => "음색 변화 " + threshold + "점 이상 / 우선 검토 " + n + "건",
+  referenceChanges: (n, threshold) => "음색 변화 " + threshold + "점 미만 / 참고 구간 " + n + "건",
+  transitionScore: (value) => "구간 변화 점수 " + value + "점",
   score: (value, max) => "음색 변화 점수 " + value + "점 (" + max + "점 만점)",
   change: (before, after) =>
     "음색 변화 점수 (10점 만점) / 원본 " + before + "점 / " +

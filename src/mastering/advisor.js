@@ -36,13 +36,43 @@ function proposalItem(id, type, range, params, options = {}) {
     recommendedStrength, allowedStrengths };
 }
 
+const allowedStrengths = policy => STRENGTHS.slice(0, STRENGTHS.indexOf(policy.strengthCap) + 1);
+
+export function levelerCandidates(analysis, policy) {
+  const allowed = allowedStrengths(policy);
+  const candidates = [];
+  const levelerReviews = Object.fromEntries(allowed.map(strength => [strength,
+    analysis.leveler.segments[strength].flatMap(segment => {
+      const evidence = levelerCandidateEvidence(analysis.leveler, segment, analysis.discontinuities);
+      return evidence ? [{ range: segment.range, evidence }] : [];
+    }),
+  ]));
+  for (const segment of analysis.leveler.segments.strong) {
+    const matches = allowed.flatMap(strength => {
+      const match = levelerReviews[strength].find(item => item.range.startSec < segment.range.endSec &&
+        item.range.endSec > segment.range.startSec);
+      return match ? [[strength, match]] : [];
+    });
+    if (!matches.length) continue;
+    const [recommendedStrength, recommended] = matches[0];
+    candidates.push(proposalItem(segment.id, "leveler", recommended.range, {
+      ranges: Object.fromEntries(matches.map(([strength, match]) => [strength, match.range])),
+      evidence: Object.fromEntries(matches.map(([strength, match]) => [strength, match.evidence])),
+    }, { allowedStrengths: matches.map(([strength]) => strength), recommendedStrength,
+      findingIds: analysis.findings.filter(f => f.type === "level_variation" && f.range.startSec < segment.range.endSec &&
+        f.range.endSec > segment.range.startSec).map(f => f.id),
+      reasonCodes: ["LOCAL_LEVEL_EXCURSION"], limitations: ["LEVEL_CHANGE_MAY_BE_INTENTIONAL"] }));
+  }
+  return candidates;
+}
+
 export async function proposeMastering(audio, analysis, assessment = null, options = {}) {
   if (analysis.info.audioFingerprint !== audioFingerprint(audio)) throw new TypeError("Analysis belongs to different PCM");
   const policy = resolvePolicy(options);
   assessment ??= assessFeasibility(analysis, policy);
   const all = { startSec: 0, endSec: audio.duration };
   const constrained = assessment.status === "source_revision_recommended";
-  const allowed = STRENGTHS.slice(0, STRENGTHS.indexOf(policy.strengthCap) + 1);
+  const allowed = allowedStrengths(policy);
   const result = [];
   const add = (id, type, range, parameters, meta = {}) => result.push(
     proposalItem(id, type, range, parameters, { allowedStrengths: allowed, ...meta }));
@@ -53,7 +83,7 @@ export async function proposeMastering(audio, analysis, assessment = null, optio
   for (const event of analysis.noise.bursts) add(event.id, "microburst", event.range, { regions: event.regions },
     { findingIds: [event.id], reasonCodes: ["LOCAL_HIGH_FREQUENCY_RESIDUAL"], limitations: ["MUSICAL_TRANSIENT"] });
   if (analysis.findings.some(f => f.type === "spectral_noise")) add("spectral-denoise", "spectral_denoise", all, {},
-    { scope: "global", findingIds: ["spectral_noise"], reasonCodes: ["PERSISTENT_RESIDUAL"], limitations: ["TEXTURE_LOSS"] });
+    { scope: "global", selectedByDefault: false, requiresReview: true, findingIds: ["spectral_noise"], reasonCodes: ["PERSISTENT_RESIDUAL"], limitations: ["TEXTURE_LOSS"] });
 
   for (const event of analysis.discontinuities.filter(x => x.anomalyLevel === "high")) {
     const range = options.repairRanges?.[event.id] ?? event.affectedRange;
@@ -72,28 +102,7 @@ export async function proposeMastering(audio, analysis, assessment = null, optio
     limitations: ["MISSING_MUSICAL_CONTENT_CANNOT_BE_RESTORED"] });
   }
 
-  const levelerReviews = Object.fromEntries(allowed.map(strength => [strength,
-    analysis.leveler.segments[strength].flatMap(segment => {
-      const evidence = levelerCandidateEvidence(analysis.leveler, segment, analysis.discontinuities);
-      return evidence ? [{ range: segment.range, evidence }] : [];
-    }),
-  ]));
-  for (const segment of analysis.leveler.segments.strong) {
-    const matches = allowed.flatMap(strength => {
-      const match = levelerReviews[strength].find(item => item.range.startSec < segment.range.endSec &&
-        item.range.endSec > segment.range.startSec);
-      return match ? [[strength, match]] : [];
-    });
-    if (!matches.length) continue;
-    const [recommendedStrength, recommended] = matches[0];
-    add(segment.id, "leveler", recommended.range, {
-      ranges: Object.fromEntries(matches.map(([strength, match]) => [strength, match.range])),
-      evidence: Object.fromEntries(matches.map(([strength, match]) => [strength, match.evidence])),
-    }, { allowedStrengths: matches.map(([strength]) => strength), recommendedStrength,
-      findingIds: analysis.findings.filter(f => f.type === "level_variation" && f.range.startSec < segment.range.endSec &&
-        f.range.endSec > segment.range.startSec).map(f => f.id),
-      reasonCodes: ["LOCAL_LEVEL_EXCURSION"], limitations: ["LEVEL_CHANGE_MAY_BE_INTENTIONAL"] });
-  }
+  result.push(...levelerCandidates(analysis, policy));
 
   if (analysis.findings.some(f => f.id === "subsonic_energy")) add("subsonic", "subsonic", all, {
     subToBassDb: analysis.spectrum.subsonicDbfs - analysis.spectrum.bhBands[0].dbfs,

@@ -12,9 +12,13 @@ import {
 } from "./index.js";
 export const num = (x, unit = "", digits = 2) =>
   Number.isFinite(x)
-    ? x.toFixed(digits) + (unit ? " " + unit : "")
+    ? x.toFixed(digits) + (unit && unit !== "%" ? " " : "") + unit
     : judgments.unavailable;
 export const signed = (x, unit = "dB") => (x > 0 ? "+" : "") + num(x, unit);
+export function subsonicReference(spectrum) {
+  const band = spectrum.bhBands.find((b) => b.id === "sub_bass");
+  return text.subReference + " " + num(band?.dbfs, "dBFS");
+}
 export function time(x, decimals = 0) {
   if (!Number.isFinite(x)) return text.unknown;
   const ticks = Math.round(Math.max(0, x) * 10 ** decimals);
@@ -121,8 +125,10 @@ export const levelContrast = (evidence) =>
     num(evidence.contrastDb, "dB", 1),
     evidence.insideDb > evidence.beforeDb,
   );
-export const spectralChangeScore = (event) =>
-  text.score(num(event.rawScore), event.scoreScale[1]);
+export const changeScores = (event) => [
+  text.transitionScore(num(event.changeScore)),
+  text.score(num(event.rawScore), event.scoreScale[1]),
+].join(" / ");
 export const changeDescription = (event) =>
   [...event.types, event.confidence].map((key) => changeTypes[key] ?? key).join(
     " / ",
@@ -142,6 +148,7 @@ export function findingLine(f, analysis) {
     analysis?.discontinuities.find((e) => e.id === f.sourceId);
   return [
     event && labelDetection(event),
+    event && changeScores(event),
     advice[f.type] ?? f.message,
     findingSeverity[f.severity],
     f.range && interval(f.range),

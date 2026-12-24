@@ -11,6 +11,7 @@ import {
   resolvePolicy,
 } from "../mastering/advisor.js";
 import { validatePlan } from "../mastering/plan.js";
+import { exportName } from "../reports/filename.js";
 import { createReport, formatJson, formatLog } from "../reports/index.js";
 import {
   $,
@@ -68,7 +69,6 @@ const state = {
   ranges: {},
   pages: {},
   edits: new Map(),
-  revision: 0,
   format: 24,
 };
 const need = () => engine ??= openEngine();
@@ -135,10 +135,13 @@ function selected() {
 }
 function plan() {
   state.plan = undefined;
+  state.planKey = undefined;
   state.planError = "";
   if (state.proposal) {
     try {
       state.plan = validatePlan(state.proposal, selected());
+      // Compare validated settings only. Bit depth is handled by re-encoding.
+      state.planKey = JSON.stringify([state.plan.policy, state.plan.operations]);
     } catch (error) {
       state.planError = error.message;
     }
@@ -167,11 +170,12 @@ function clearAnalysis() {
       "assessment",
       "proposal",
       "plan",
+      "planKey",
       "result",
       "failed",
       "planError",
       "focusId",
-      "resultRevision",
+      "resultPlanKey",
       "resultNumber",
     ]
   ) {
@@ -186,7 +190,6 @@ function clearAnalysis() {
   state.widthEnabled = false;
   state.width = 1;
   state.edits.clear();
-  state.revision = 0;
   reportCache = undefined;
   reportKind = "before";
 }
@@ -252,7 +255,6 @@ async function changePolicy(keys, { resetEdits = false } = {}) {
   await task(ui.updateProposal, "propose", { policy: policy() }, (result) => {
     if (resetEdits) state.edits.clear();
     setProposal(result);
-    state.revision++;
   }, () => Object.assign(state, saved));
 }
 function constrained(input) {
@@ -395,7 +397,6 @@ const api = {
         enabled,
       });
     }
-    if (operations.length) state.revision++;
     plan();
     $("task-status").textContent = ui.batch(
       types[type],
@@ -411,7 +412,6 @@ const api = {
       { enabled: op.selectedByDefault, strength: op.recommendedStrength };
     if (patch.strength && patch.strength !== prior.strength) delete prior.range;
     state.edits.set(op.id, { ...prior, ...patch });
-    state.revision++;
     plan();
     render();
   },
@@ -435,7 +435,6 @@ async function analyze() {
   await task(ui.analyze, "analyze", { policy: policy() }, async (result) => {
     state.before = result.before;
     setProposal(result);
-    state.revision++;
     if (canCacheAnalysis) {
       const {
         source,
@@ -512,11 +511,10 @@ async function resumeAnalysis() {
     state.meta = result.meta;
     state.before = result.before;
     setProposal(result);
-    state.revision++;
     player.original(state.file, state.meta);
   }, () => Object.assign(state, originalSettings));
 }
-function downloadResult(result, revision, run) {
+function downloadResult(result, planKey, run) {
   if (!result.wav) {
     state.failed = result;
     showError(
@@ -526,14 +524,21 @@ function downloadResult(result, revision, run) {
   }
   state.failed = undefined;
   state.result = result;
-  state.resultRevision = revision;
+  state.resultPlanKey = planKey;
   state.resultNumber = run;
   reportCache = undefined;
   reportKind = "master";
   player.result(result.wav.blob, result.playback);
 }
+function hasCurrentResult() {
+  return !!state.result && state.resultPlanKey === state.planKey;
+}
+function canMaster() {
+  return !state.busy && !!state.plan?.operations.length && !hasCurrentResult();
+}
 async function master() {
-  if (!state.plan?.operations.length || state.busy) return;
+  if (!canMaster()) return;
+  const { planKey } = state;
   const operations = state.plan.operations;
   const reviewed = operations.filter((x) => x.requiresReview);
   const globals = operations.filter((x) => x.type === "equalizer");
@@ -572,13 +577,13 @@ async function master() {
         { once: true },
       )
     );
-    if (!accepted || state.busy || !state.plan?.operations.length) return;
+    if (!accepted || !canMaster() || state.planKey !== planKey) return;
   }
-  const revision = state.revision, run = (state.resultNumber ?? 0) + 1;
+  const run = (state.resultNumber ?? 0) + 1;
   const result = await task(ui.master, "render", {
     selections: selected(),
     outputOptions: { bitDepth: state.format },
-  }, (result) => downloadResult(result, revision, run));
+  }, (result) => downloadResult(result, planKey, run));
   if (result && !result.wav) {
     $("master-task-status").textContent = ui.masterFailed;
   }
@@ -591,11 +596,11 @@ async function changeFormat() {
     render();
     return;
   }
-  const { resultRevision, resultNumber } = state;
+  const { resultPlanKey, resultNumber } = state;
   const result = await task(ui.reencode, "reencode", {
     outputOptions: { bitDepth: desired },
   }, (result) => {
-    downloadResult(result, resultRevision, resultNumber);
+    downloadResult(result, resultPlanKey, resultNumber);
     if (result.wav) state.format = desired;
   });
   if (result && !result.wav) {
@@ -713,9 +718,7 @@ function renderResults() {
   $("verification-badge").className = "badge " + v.status;
   $("result-note").textContent = state.result
     ? ui.run(state.resultNumber) +
-      (state.resultRevision !== state.revision
-        ? ui.previousResult
-        : ui.currentResult)
+      (hasCurrentResult() ? ui.currentResult : ui.previousResult)
     : ui.noDownload;
   $("result-body").replaceChildren(resultBody(result.report));
   if (state.failed && state.failed !== result) {
@@ -740,15 +743,18 @@ function reports() {
   reportCache = { before };
   if (state.result) {
     reportCache.master = state.result.report;
-    reportCache.after = createReport({ after: state.result.report.after });
+    reportCache.after = createReport({
+      after: state.result.report.after,
+      outputPolicy: state.result.report.proposal.policy,
+    });
   }
   return reportCache;
 }
 function save(type) {
   if (!state.file) return;
-  const stem = state.file.name.replace(/\.wav$/i, "");
+  const name = exportName(state.file.name, reportKind, type);
   if (type === "wav") {
-    if (state.result) down(state.result.wav.blob, stem + ".master.wav");
+    if (state.result) down(state.result.wav.blob, name);
     return;
   }
   const report = reports()[reportKind];
@@ -758,7 +764,7 @@ function save(type) {
     new Blob([content], {
       type: type === "log" ? "text/plain;charset=utf-8" : "application/json",
     }),
-    stem + "." + reportKind + "." + type,
+    name,
   );
 }
 function reportDialog() {
@@ -832,7 +838,7 @@ function render() {
   $("plan-error").hidden = !state.planError;
   $("plan-error").textContent = state.planError ?? "";
   $("reset").disabled = busy || !before;
-  $("master").disabled = busy || !planned.length;
+  $("master").disabled = !canMaster();
   $("listen").hidden = !meta;
   $("bit-depth").disabled = busy;
   $("bit-depth").value = state.format;

@@ -1,3 +1,6 @@
+import { levelerCandidates } from "../mastering/advisor.js";
+import { bassReviewMessage } from "../diagnostics/findings.js";
+import { TONE_REVIEW_SCORE } from "../analyzers/discontinuity.js";
 import {
   advice,
   issues,
@@ -28,8 +31,9 @@ import {
   noiseEvidence,
   num,
   signed,
-  spectralChangeScore,
+  changeScores,
   spectralNoiseEvidence,
+  subsonicReference,
   suggestedRange,
   time,
 } from "../i18n/format.js";
@@ -45,7 +49,9 @@ const section = (title, lines = [], headers, rows) => ({
   rows,
 });
 
-function analysisSections(analysis, title, proposal) {
+const heading = (title, lines = []) => ({ title, lines, major: true });
+
+function analysisSections(analysis, title, leveler) {
   const {
     info,
     loudness,
@@ -58,18 +64,23 @@ function analysisSections(analysis, title, proposal) {
     discontinuities,
   } = analysis;
   const notes = (...keys) =>
-    findings.filter((f) => keys.includes(f.type)).map((f) =>
-      findingLine(f, analysis)
-    );
+    findings.filter((f) => keys.includes(f.type)).map((f) => {
+      if (f.type === "bass_balance_review") {
+        const message = bassReviewMessage(spectrum.lowEndReliance);
+        return findingLine({ ...f, message }, analysis);
+      }
+      return findingLine(f, analysis);
+    });
   const bands = spectrum.displayBands.map((b) => [
-    b.label ?? names[b.id] ?? b.id,
+    (b.label ?? names[b.id] ?? b.id) + " (" + b.lowHz + "–" +
+      (b.effectiveHighHz ?? b.highHz) + " Hz)",
     join(
       num(b.dbfs, "dBFS"),
       b.ratio == null ? null : num(b.ratio * 100, "%", 1),
     ),
   ]);
   const blocks = [
-    section(title, [
+    heading(title, [
       text.audio(info.sampleRate, info.channels, time(info.durationSec, 3)),
     ]),
     section(
@@ -100,7 +111,6 @@ function analysisSections(analysis, title, proposal) {
   blocks.push(section(sectionTitles.noise, noiseLines));
 
   // The selected source policy determines which leveler segments can actually be proposed.
-  const leveler = proposal?.operations.filter((op) => op.type === "leveler");
   const levelLines = leveler
     ? [join(types.leveler, text.correctionCount(leveler.length))]
     : notes("level_variation");
@@ -109,15 +119,14 @@ function analysisSections(analysis, title, proposal) {
     blocks.push(section(sectionTitles.leveler, levelLines));
   }
 
-  const changes = [];
+  const review = discontinuities.filter((event) => event.anomalyLevel === "high");
+  const changes = [text.reviewChanges(review.length, TONE_REVIEW_SCORE)];
   const others = discontinuities.filter((e) => e.anomalyLevel !== "high");
-  for (
-    const event of discontinuities.filter((e) => e.anomalyLevel === "high")
-  ) {
+  for (const event of review) {
     changes.push(
       join(
         labelDetection(event),
-        spectralChangeScore(event),
+        changeScores(event),
         changeDescription(event),
       ),
       detectionRanges(event),
@@ -133,13 +142,13 @@ function analysisSections(analysis, title, proposal) {
       );
     }
   }
-  if (changes.length) changes.push(advice.spectral_discontinuity);
-  changes.push(text.other(others.length));
+  if (review.length) changes.push(advice.spectral_discontinuity);
+  if (others.length) changes.push(text.referenceChanges(others.length, TONE_REVIEW_SCORE));
   for (const event of others) {
     changes.push(
       join(
         time(event.timeSec, 3),
-        spectralChangeScore(event),
+        changeScores(event),
         changeDescription(event),
         detectionRanges(event),
         event.rangeSuggestion && suggestedRange(event.rangeSuggestion),
@@ -151,9 +160,7 @@ function analysisSections(analysis, title, proposal) {
     section(sectionTitles.subsonic, [
       join(
         label(text.sub, num(spectrum.subsonicDbfs, "dBFS")),
-        spectrum.lowEndReliance == null
-          ? null
-          : label(text.lowEnd, num(spectrum.lowEndReliance * 100, "%", 1)),
+        subsonicReference(spectrum),
       ),
       ...notes("subsonic_energy"),
     ]),
@@ -376,7 +383,8 @@ export function reportSections(report) {
     ]));
   }
   if (before) {
-    blocks.push(...analysisSections(before, reportLabels.before, proposal));
+    const leveler = proposal?.operations.filter((op) => op.type === "leveler");
+    blocks.push(...analysisSections(before, reportLabels.before, leveler));
   }
   if (proposal) {
     const chosen = new Map(plan?.operations.map((op) => [op.id, op]));
@@ -400,6 +408,9 @@ export function reportSections(report) {
       ),
     );
   }
+  if (plan || appliedOperations.length || verification) {
+    blocks.push(heading(text.masteringResult));
+  }
   if (appliedOperations.length) {
     blocks.push(
       section(
@@ -412,10 +423,14 @@ export function reportSections(report) {
       ),
     );
   }
-  if (after) blocks.push(...analysisSections(after, reportLabels.after));
+  if (after) {
+    const policy = proposal?.policy ?? report.outputPolicy;
+    const leveler = policy ? levelerCandidates(after, policy) : undefined;
+    blocks.push(...analysisSections(after, reportLabels.after, leveler));
+  }
   if (verification) {
     blocks.push(
-      section(
+      heading(
         judgments[verification.status],
         verification.issues.map(issueLine),
       ),

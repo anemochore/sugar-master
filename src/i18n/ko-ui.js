@@ -18,7 +18,7 @@ export const ui = {
   manualEq: "±2 dB 수동 EQ",
   eqInFour: "전역 EQ 설정은 4대역 보기에서 조정해.",
   shareGuide:
-    "비중은 이 곡의 가청 대역 에너지에서 각 대역이 차지하는 비율이야.",
+    "대역별 비중은 채널별 에너지를 평균한 뒤 가청 대역 전체에서 각 대역이 차지하는 비율을 구한 값이야.",
   eqGuide: "곡 전체 EQ / 조건을 충족한 대역의 행에 청취 제안이 표시돼.",
   eqIdle: "0 dB / 대기",
   peakGuide:
@@ -54,7 +54,8 @@ export const ui = {
   end: "끝(초)",
   useInput: "입력한 구간 사용",
   selectRange: "보정 범위를 정하면 아래에서 적용을 선택할 수 있어.",
-  excludedChanges: "현재 분석의 보정 제안에 포함되지 않은 변화",
+  referenceHint: "구간 변화 점수는 같은 곡 안에서 비교해. 우선 검토 여부는 음색 변화 점수로 정해.",
+  scoreColumns: ["검출 시점", "구간 변화 점수", "음색 변화 점수 (10점 만점)"],
   dynamics: "다이내믹 측정",
   stereo: "스테레오와 모노 호환성",
   unityWidth: "1.00은 원본 폭 유지",
@@ -123,7 +124,8 @@ export const ui = {
   copied: "LOG를 복사했어.",
   copySource: "복사할 원시 LOG",
   copyManual: "선택한 원시 LOG를 복사해.",
-  play: "재생",
+  playAll: "전체 재생",
+  playRange: "구간 재생",
   pause: "일시 정지",
   originalA: "원본 A",
   masterB: "마스터 B",

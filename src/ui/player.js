@@ -30,9 +30,10 @@ export function setupPlayer(requestDifference, notify) {
     updateMini();
   }, { threshold: [.8] }).observe(full.querySelector(".player"));
   function playLabels() {
-    const label = audio.paused ? ui.play : ui.pause;
-    $("play").textContent = label;
-    $("mini-play").textContent = label;
+    for (const prefix of ["", "mini-"]) {
+      $(prefix + "play").textContent = !audio.paused && !range ? ui.pause : ui.playAll;
+      $(prefix + "play-range").textContent = !audio.paused && range ? ui.pause : ui.playRange;
+    }
   }
   const now = () => switching ? pendingTime : (audio.currentTime || 0) + offset;
   const at = (value) => {
@@ -67,9 +68,13 @@ export function setupPlayer(requestDifference, notify) {
       key.disabled = key.dataset.mode === "a" ? !files.a : !files.b || busy;
       key.setAttribute("aria-pressed", key.dataset.mode === mode);
     }
-    for (const id of ["play", "stop", "mini-play", "mini-stop"]) {
-      $(id).disabled = !files.a;
+    for (const prefix of ["", "mini-"]) {
+      $(prefix + "play").disabled = !files.a || (busy && mode === "diff" && !!range);
+      $(prefix + "play-range").disabled = !files.a || !range;
+      $(prefix + "stop").disabled = !files.a;
     }
+    loop.disabled = !range;
+    playLabels();
     updateMini();
     match.disabled = !files.b || !gains.loudnessMatched || busy;
     $("diff-hint").hidden = mode !== "diff";
@@ -98,17 +103,17 @@ export function setupPlayer(requestDifference, notify) {
       if (e.name !== "AbortError") notify(ui.playFailed(e.message));
     }
   }
-  async function select(key, position = now(), resume = !audio.paused) {
+  async function select(key, position = now(), resume = !audio.paused, nextRange = range) {
     const id = ++generation;
     let start = 0;
     if (key === "diff") {
       const matched = match.checked && gains.loudnessMatched;
-      const cacheKey = JSON.stringify([range, matched]);
+      const cacheKey = JSON.stringify([nextRange, matched]);
       if (cacheKey !== diffKey || !files.diff) {
         audio.pause();
         let result;
         try {
-          result = await requestDifference({ range, matched });
+          result = await requestDifference({ range: nextRange, matched });
         } catch {
           return;
         }
@@ -117,12 +122,13 @@ export function setupPlayer(requestDifference, notify) {
         files.diff = URL.createObjectURL(result.blob);
         diffKey = cacheKey;
       }
-      start = range?.startSec ?? 0;
-      if (range && (position < start || position >= range.endSec)) {
+      start = nextRange?.startSec ?? 0;
+      if (nextRange && (position < start || position >= nextRange.endSec)) {
         position = start;
       }
     }
     if (!files[key]) return;
+    range = nextRange;
     pendingTime = position;
     if (
       mode === key && audio.getAttribute("src") === files[key] && !switching
@@ -168,7 +174,7 @@ export function setupPlayer(requestDifference, notify) {
   $("play-modes").addEventListener("click", (e) => {
     if (e.target.dataset.mode) select(e.target.dataset.mode);
   });
-  $("play").onclick = $("mini-play").onclick = () => {
+  function togglePlayback() {
     if (!audio.paused) {
       audio.pause();
       return;
@@ -178,7 +184,12 @@ export function setupPlayer(requestDifference, notify) {
     }
     if (switching) resumeOnLoad = true;
     else play();
+  }
+  $("play").onclick = $("mini-play").onclick = () => {
+    if (range) select(mode, 0, true, null);
+    else togglePlayback();
   };
+  $("play-range").onclick = $("mini-play-range").onclick = togglePlayback;
   $("stop").onclick = $("mini-stop").onclick = () => {
     ++generation;
     resumeOnLoad = false;

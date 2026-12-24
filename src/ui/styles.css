@@ -974,6 +974,22 @@ pre {
 body:has(.mini-player:not([hidden])) {
   padding-bottom: 64px;
 }
+@media (max-width: 460px) {
+  .mini-player {
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+  .mini-player-info {
+    flex-basis: 100%;
+    grid-template-columns: 1fr auto;
+  }
+  .mini-player .button {
+    padding-inline: 8px;
+  }
+  body:has(.mini-player:not([hidden])) {
+    padding-bottom: 100px;
+  }
+}
 
 #analysis-rows {
   display: grid;
@@ -1067,6 +1083,10 @@ details[open] > .fold-heading::before {
   cursor: text;
   white-space: pre-line;
   visibility: hidden;
+}
+#analysis-source-local-tone {
+  max-height: min(60vh, 30rem);
+  overflow-y: auto;
 }
 .local-eq-strength {
   position: relative;

@@ -1,9 +1,10 @@
 import { near, ok, rejects, tone } from "./fixtures.js";
 import {
   analyze, applyMastering, assessFeasibility, createAudio, createComparisonAudio, decodeWav,
-  extractSegment, proposeMastering, runMastering, validatePlan,
+  createReport, formatLog, extractSegment, proposeMastering, runMastering, validatePlan,
 } from "../src/index.js";
 import { analyzeEnvelope, applyGainEnvelope, computeShapedGainForBatch } from "../vendor/ems-leveler.js";
+import { exportName } from "../src/reports/filename.js";
 import { applyCurve } from "../src/mastering/dsp.js";
 import { sampleRange, withChannels } from "../src/core/audio.js";
 
@@ -15,6 +16,25 @@ function changingTone() {
 }
 
 export const masteringCases = {
+  exportNames() {
+    const input = "songs/추재 [clarity].WAV";
+    ok(exportName(input, "before", "log") === "songs/추재 [clarity].sugar-master.analysis.log");
+    ok(exportName(input, "before", "log", 2) === "songs/추재 [clarity].sugar-master.analysis.2.log");
+    ok(exportName(input, "master", "json") === "songs/추재 [clarity].sugar-master.result.json");
+    ok(exportName(input, "after", "log") === "songs/추재 [clarity].sugar-master.output.log");
+    ok(exportName(input, "master", "wav") === "songs/추재 [clarity].sugar-master.wav");
+  },
+  async reportUsesSameLevelerPolicy() {
+    const source = changingTone();
+    const analysis = await analyze(source, { noise: false });
+    const proposal = await proposeMastering(source, analysis, null, { sourceType: "mastered" });
+    const count = proposal.operations.filter(op => op.type === "leveler").length;
+    const summary = "레벨러 / 보정 후보 " + count + "개";
+    const log = formatLog(createReport({ before: analysis, after: analysis, proposal }));
+    ok(log.split(summary).length === 3, log);
+    const output = formatLog(createReport({ after: analysis, outputPolicy: proposal.policy }));
+    ok(output.includes(summary) && !output.includes("보정 제안"));
+  },
   async selectedNormalizationAndReanalysis() {
     const original = tone({ seconds: 3.2, stereo: true });
     const result = await runMastering(original, {

@@ -123,7 +123,7 @@ def run(client, samples, downloads, dev, quick):
         assert options == [
             ["", "음원 유형 선택"],
             ["suno_original", "Suno에서 만들었고 리마스터하지 않은 곡"],
-            ["mastered", "Suno로든 뭘로든 리마스터링을 거친 곡" if dev else "Suno든 어디든 이미 리마스터링을 거친 곡"],
+            ["mastered", "Suno로든 뭘로든 리마스터링을 거친 곡"],
             ["unknown", "유형을 모르겠어"],
         ]
         for source, target, strength, compressor, history_hidden in [
@@ -167,6 +167,10 @@ def run(client, samples, downloads, dev, quick):
     expected_summary = f"검토 후보 {expected_bursts}개" if new_burst_screen else "검출 921개 / 검토 표시 27개"
     assert client.js(f"document.querySelectorAll('[data-kind=microburst]').length==={expected_bursts}")
     summary_text = client.js("$id('analysis-rows').textContent")
+    assert "지속 잡음 완화 (experimental)" in summary_text
+    denoise_off = """!document.querySelector('[data-key="spectral-denoise:on"]').checked &&
+      document.querySelector('[data-key="spectral-denoise:strength"]').disabled"""
+    assert client.js(denoise_off)
     assert expected_summary in summary_text.replace(" \u00b7 ", " / ")
     assert client.js("""[...document.querySelectorAll('[data-key]')].find(x=>x.dataset.key==='eq:bass').value==='-1'""")
     assert client.js("""[...document.querySelectorAll('[data-key]')].find(x=>x.dataset.key==='eq-bass:on').checked===false""")
@@ -192,9 +196,12 @@ def run(client, samples, downloads, dev, quick):
     if dev:
         assert client.js("""!document.querySelector('[id^="row-local-eq-"] select[data-key$=":strength"]').disabled""")
     assert client.js("document.querySelector('[data-kind=local_spectral_correction].planned')!==null")
+    client.js("""document.querySelector('[data-key="spectral-denoise:on"]').click()""")
+    assert not client.js(denoise_off)
     client.click("reset")
     client.wait("!$id('reset').disabled && document.querySelector('[id^=row-local-eq-] input[type=checkbox]').disabled",
                 "restore unconfirmed range")
+    assert client.js(denoise_off)
     if dev:
         client.change('[data-key="eq:bass"]', 1)
         client.wait("!$id('reset').disabled", "EQ proposal")
@@ -211,21 +218,18 @@ def run(client, samples, downloads, dev, quick):
     assert client.js("$id('download-wav').disabled")
     assert client.js("[...document.querySelectorAll('[data-key]')].filter(x=>x.dataset.key.startsWith('eq:')).length===4")
     client.change("[data-key=bands]", "seven")
-    assert ("초고역" if dev else "brilliance") in client.js("$id('analysis-rows').textContent")
+    assert "초고역" in client.js("$id('analysis-rows').textContent")
     client.change("[data-key=bands]", "four")
     client.click("view-log")
     assert client.js("$id('report-dialog').open && $id('dialog-body').textContent.includes('원본 분석')")
     formatted_text = client.js("$id('dialog-body').textContent")
     client.click("log-raw")
     before_log = client.js("$id('dialog-body').textContent")
-    if dev:
-        for phrase in ["3:56.696", "음색 변화 점수 9.32점 (10점 만점)", "지속 잡음 완화 기준 충족",
-                       "저역 컷 청취 제안", "검토 후보 4개", "제한적 개선 가능"]:
-            assert phrase in before_log and phrase in formatted_text, phrase
-        for phrase in ["spectral_drop", "limited_improvement", "LOCAL_HIGH_FREQUENCY_RESIDUAL", "지속 고역 잔차"]:
-            assert phrase not in before_log and phrase not in formatted_text, phrase
-    else:
-        assert "236.696" in before_log
+    for phrase in ["지속 잡음 완화 (experimental)", "3:56.696", "음색 변화 점수 9.32점 (10점 만점)", "지속 잡음 완화 기준 충족",
+                   "저역 컷 청취 제안", "검토 후보 4개", "제한적 개선 가능"]:
+        assert phrase in before_log and phrase in formatted_text, phrase
+    for phrase in ["spectral_drop", "limited_improvement", "LOCAL_HIGH_FREQUENCY_RESIDUAL", "지속 고역 잔차"]:
+        assert phrase not in before_log and phrase not in formatted_text, phrase
     client.click("copy-log")
     client.wait("$id('copy-status').textContent.length>0", "report copy")
     client.call("Input.dispatchKeyEvent", type="keyDown", key="Escape", code="Escape", windowsVirtualKeyCode=27)
@@ -233,10 +237,10 @@ def run(client, samples, downloads, dev, quick):
     client.wait("!$id('report-dialog').open && document.activeElement===$id('view-log')", "Escape and focus restoration")
     client.click("download-json")
     client.click("download-log")
-    before_json_path = downloads / "Meereslied.before.json"
+    before_json_path = downloads / "Meereslied.sugar-master.analysis.json"
     wait_until(before_json_path.is_file)
     before = json.loads(before_json_path.read_text(encoding="utf-8"))["before"]
-    before_log_path = downloads / "Meereslied.before.log"
+    before_log_path = downloads / "Meereslied.sugar-master.analysis.log"
     wait_until(before_log_path.is_file)
     assert before_log_path.read_text(encoding="utf-8") == before_log
     client.change("#source-type", "suno_original")
@@ -249,19 +253,39 @@ def run(client, samples, downloads, dev, quick):
     if client.js("$id('review-dialog').open"):
         client.js("$id('review-dialog').querySelector('[value=accept]').click()")
     client.wait("!$id('download-wav').disabled", "verified master")
+    assert client.js("$id('master').disabled && $id('result-note').textContent.includes('현재 설정')")
+    client.change("[data-key=bands]", "seven")
+    assert client.js("$id('master').disabled")
+    client.change("[data-key=bands]", "four")
+    toggle_eq = """document.querySelector('[data-key="eq-bass:on"]').click()"""
+    client.js(toggle_eq)
+    client.wait("!$id('master').disabled && $id('result-note').textContent.includes('이전 설정')", "changed master plan")
+    client.js(toggle_eq)
+    client.wait("$id('master').disabled && $id('result-note').textContent.includes('현재 설정')", "restored master plan")
     client.click("view-log")
     client.change("#log-select", "after")
     assert client.js("$id('dialog-body').textContent.includes('출력 분석')")
+    client.click("close-log")
+    client.click("download-log")
+    output_path = downloads / "Meereslied.sugar-master.output.log"
+    wait_until(output_path.is_file)
+    client.click("view-log")
     client.change("#log-select", "master")
     client.click("close-log")
     client.click("download-wav")
     client.click("download-json")
     client.click("download-log")
-    wav_path = downloads / "Meereslied.master.wav"
-    master_path = downloads / "Meereslied.master.json"
+    wav_path = downloads / "Meereslied.sugar-master.wav"
+    master_path = downloads / "Meereslied.sugar-master.result.json"
     wait_until(wav_path.is_file)
     wait_until(master_path.is_file)
-    wait_until((downloads / "Meereslied.master.log").is_file)
+    result_path = downloads / "Meereslied.sugar-master.result.log"
+    wait_until(result_path.is_file)
+    master_log = result_path.read_text(encoding="utf-8")
+    output_log = output_path.read_text(encoding="utf-8")
+    assert "마스터링 결과" not in before_log and "마스터링 결과" not in output_log
+    assert "-" * 60 + "\n마스터링 결과\n" + "-" * 60 in master_log
+    assert output_log[output_log.index("출력 분석") :].strip() in master_log
     report = json.loads(master_path.read_text(encoding="utf-8"))
     assert report["before"] == before, "Policy reevaluation changed the audio measurements"
     assert [op["type"] for op in report["appliedOperations"]] == ["normalize"]
@@ -283,6 +307,15 @@ def run(client, samples, downloads, dev, quick):
     client.wait("!$id('mini-player').hidden && getComputedStyle($id('mini-player')).position==='fixed'", "floating mini player")
     client.click("mini-stop")
     assert client.js("$id('audio').paused && $id('mini-play').textContent===$id('play').textContent")
+    assert client.js("$id('mini-play-range').textContent==='구간 재생' && $id('play').textContent==='전체 재생'")
+    client.click("mini-play-range")
+    client.wait("!$id('audio').paused && $id('play-range').textContent==='일시 정지'", "range replay")
+    client.click("play")
+    client.wait("!$id('audio').paused && $id('audio').currentTime<2 && !$id('listen-range').textContent", "whole song from start")
+    assert client.js("$id('play-range').disabled && $id('mini-play-range').disabled && $id('mini-play').textContent==='일시 정지'")
+    client.click("mini-stop")
+    client.js("document.querySelector('[data-kind=local_spectral_correction]').click()")
+    client.click("stop")
     client.js("$id('listen').scrollIntoView()")
     client.wait("$id('mini-player').hidden", "mini hides when full player is visible")
 
@@ -328,7 +361,7 @@ def run(client, samples, downloads, dev, quick):
         client.wait("$id('task-status').textContent.startsWith('음원 분석 완료')", "Nachhall analysis")
         assert client.js("!document.querySelector('[data-kind=local_spectral_correction]')")
         client.click("download-json")
-        second = downloads / "Nachhall.before.json"
+        second = downloads / "Nachhall.sugar-master.analysis.json"
         wait_until(second.is_file)
         data = json.loads(second.read_text(encoding="utf-8"))["before"]
         assert all(event["anomalyLevel"] != "high" for event in data["discontinuities"])
@@ -360,7 +393,7 @@ def run(client, samples, downloads, dev, quick):
             client.js("$id('review-dialog').querySelector('[value=accept]').click()")
             client.wait("!$id('download-wav').disabled", "unprocessed WAV export")
             client.click("download-wav")
-            no_op = downloads / "silence-fixture.master.wav"
+            no_op = downloads / "silence-fixture.sugar-master.wav"
             wait_until(no_op.is_file)
             assert not any(no_op.read_bytes()[44:])
 
@@ -394,7 +427,7 @@ def verify_clipping_section(client, wav, downloads):
     client.js("$id('plan-section').querySelector('summary').click()")
     assert client.js("$id('plan-section').open")
     client.click("download-json")
-    path = downloads / (wav.stem + ".before.json")
+    path = downloads / (wav.stem + ".sugar-master.analysis.json")
     wait_until(path.is_file)
     report = json.loads(path.read_text(encoding="utf-8"))
     before = report["before"]
