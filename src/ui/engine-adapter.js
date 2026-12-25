@@ -11,7 +11,7 @@ export function openEngine() {
     workerUrl.searchParams.set("page", String(performance.timeOrigin));
     worker = new Worker(workerUrl, { type: "module" });
   }
-  let pending, next = 0;
+  let pending, next = 0, closed = false;
 
   function finish(error, data) {
     if (!pending) return;
@@ -34,12 +34,25 @@ export function openEngine() {
       );
     } else finish(new DOMException(data.message, data.name));
   });
-  worker.addEventListener(
-    "error",
-    (event) => finish(new Error(event.message || ui.workerFailed)),
-  );
+  function close(error = new DOMException(ui.aborted, "AbortError")) {
+    if (closed) return;
+    closed = true;
+    worker.terminate();
+    if (blobUrl) URL.revokeObjectURL(blobUrl);
+    finish(error);
+  }
+  function failed(event) {
+    close(new Error(event.message || ui.workerFailed));
+  }
+  worker.addEventListener("error", failed);
+  worker.addEventListener("messageerror", failed);
   return {
+    close,
+    get closed() {
+      return closed;
+    },
     request(type, payload, { signal, progress } = {}) {
+      if (closed) return Promise.reject(new Error(ui.workerFailed));
       if (pending) {
         return Promise.reject(new Error(ui.busy));
       }
@@ -57,11 +70,6 @@ export function openEngine() {
           finish(error);
         }
       });
-    },
-    close() {
-      worker.terminate();
-      if (blobUrl) URL.revokeObjectURL(blobUrl);
-      finish(new DOMException(ui.aborted, "AbortError"));
     },
   };
 }

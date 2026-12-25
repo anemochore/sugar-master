@@ -1,5 +1,5 @@
 export const types = {
-  declick: "디클릭",
+  declick: "클릭음 제거",
   microburst: "마이크로 버스트",
   spectral_denoise: "지속 잡음 완화 (experimental)",
   equalizer: "밴드 EQ",
@@ -66,11 +66,12 @@ export const names = {
   presence: "프레즌스",
   brilliance: "초고역",
 };
+const clickNoise = "클릭음";
 export const sectionTitles = {
   frequency: "주파수 밸런스",
-  noise: "잡음 검사(" +
-    [types.declick, types.microburst, "지속 잡음"].join(", ") + ")",
+  noise: "순간 잡음 검사(" + [clickNoise, types.microburst].join(", ") + ")",
   leveler: "국소 레벨 변동",
+  persistent: "지속 잡음",
   "local-tone": "국소 음색 변화",
   subsonic: "서브소닉",
   dynamics: "다이내믹",
@@ -79,7 +80,7 @@ export const sectionTitles = {
   extra: "추가 분석",
 };
 export const noiseFindingLabels = {
-  impulse: [types.declick, "구간"],
+  impulse: [clickNoise, "구간"],
   microburst: [types.microburst, "구간"],
   spectral_noise: ["지속 잡음", "건"],
 };
@@ -97,7 +98,7 @@ export const stageNames = {
   analysis: "분석 시작",
   waveform: "파형 측정",
   stereo: "스테레오 측정",
-  clicks: "디클릭 검사",
+  clicks: "클릭음 검사",
   microbursts: "마이크로 버스트 검사",
   spectralNoise: "지속 잡음 검사",
   gainCurve: "레벨러 적용",
@@ -146,11 +147,12 @@ export const cli = {
   noMatch: "해당하는 WAV 파일이 없어.",
   analyzing: (path) => "분석 중 " + path,
   input: (path, sourceType) =>
-    "입력 파일 " + path + "\n음원 유형 / " + sourceType + " / " +
+    "입력 파일: " + path + "\n음원 유형: " + sourceType + " / " +
     sources[sourceType],
   saved: (path) => "로그 저장 " + path,
 };
 export const advice = {
+  sunoRemaster: "Suno에서 리마스터한 뒤 마이크로 버스트 검토 후보가 줄어들 수 있어. 세 곡의 리마스터 12개 중 11개에서 후보가 줄었고, 나머지 1개에서는 기존 후보가 남고 새 후보도 잡혔어. 같은 프로필에서도 결과가 달라질 수 있으니 원곡과 같은 구간을 비교해 들어 봐. 클릭음에 대한 효과는 아직 확인하지 못했어.",
   printed_clipping:
     "풀스케일에 붙어 평평해진 구간이 검출됐어. 게인을 낮춰도 이미 잘린 파형은 복원되지 않아.",
   near_full_scale:
@@ -182,16 +184,16 @@ export const noiseText = {
   bypass: "지속 잡음 완화 기준 미충족",
   disabled: "잡음 검사를 실행하지 않았어.",
   scores: (global, globalMin, peak, peakMin) =>
-    "잡음 점수 / 곡 전체 " + global + " (기준 ≥ " + globalMin +
+    "잡음 점수: 곡 전체 " + global + " (기준 ≥ " + globalMin +
     ") / 구간 최고 " + peak + " (기준 ≥ " + peakMin +
     ") 중 하나를 충족해야 해.",
   confidence: (value, min) =>
     "잡음 추정 신뢰도 " + value + " (기준 ≥ " + min + ")",
   segments: (active, total, minimum) =>
-    "잔류 성분 기준을 충족한 구간 " + active + " / " + total + "개 (필요 ≥ " +
+    "잔류 성분 기준을 충족한 구간: " + active + " / " + total + "개 (필요 ≥ " +
     minimum + "개)",
   bands: (power, flatness, score) =>
-    "구간 내 대역 기준 / 잔류 레벨 ≥ " + power + " / 스펙트럼 평탄도 ≥ " +
+    "구간 내 대역 기준: 잔류 레벨 ≥ " + power + " / 스펙트럼 평탄도 ≥ " +
     flatness + " / 대역 잡음 점수 ≥ " + score,
   channels: ["왼쪽 채널", "오른쪽 채널"],
   mono: "모노",
@@ -286,6 +288,7 @@ export const text = {
   full: "곡 전체",
   none: "없음",
   assessment: "종합 판정",
+  labeled: (label, value) => label + ": " + value,
   basis: (n) =>
     n ? "판정 근거 " + n + "개" : "종합 판정에 영향을 준 문제는 검출되지 않았어.",
   version: (engine, algorithm) =>
@@ -331,12 +334,12 @@ export const text = {
   detectionRange: "검출 창",
   affected: "영향 범위",
   suggestion: "청취 구간 제안",
-  reviewChanges: (n, threshold) => "음색 변화 " + threshold + "점 이상 / 우선 검토 " + n + "건",
-  referenceChanges: (n, threshold) => "음색 변화 " + threshold + "점 미만 / 참고 구간 " + n + "건",
+  reviewChanges: (n, threshold) => "음색 변화 " + threshold + "점 이상: 우선 검토 " + n + "건",
+  referenceChanges: (n, threshold) => "음색 변화 0점 초과 " + threshold + "점 미만: 참고 구간 " + n + "건",
   transitionScore: (value) => "구간 변화 점수 " + value + "점",
   score: (value, max) => "음색 변화 점수 " + value + "점 (" + max + "점 만점)",
   change: (before, after) =>
-    "음색 변화 점수 (10점 만점) / 원본 " + before + "점 / " +
+    "음색 변화 점수 (10점 만점): 원본 " + before + "점 / " +
     (after == null
       ? "출력의 같은 시점에 검토 기준을 넘는 변화 없음"
       : "출력 " + after + "점"),

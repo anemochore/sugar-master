@@ -1,3 +1,6 @@
+import { screenClicks } from "../analyzers/noise.js";
+import { makeFindings } from "../diagnostics/findings.js";
+import { hasToneChange } from "../analyzers/discontinuity.js";
 import { ui } from "../i18n/index.js";
 import {
   analyze,
@@ -95,6 +98,9 @@ globalThis.addEventListener(
         };
         if (type === "restore") {
           before = payload.before;
+          before.discontinuities = before.discontinuities.filter(hasToneChange);
+          before.noise.clicks = screenClicks(input, before.noise.clicks);
+          before.findings = makeFindings(before);
           result = {
             meta: result,
             before,

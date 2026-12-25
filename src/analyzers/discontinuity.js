@@ -4,6 +4,7 @@ import { clamp, floorDb, quantile, robustLimit, runs, sortedQuantile } from "../
 
 const sum = values => values.reduce((a, b) => a + b, 0);
 export const TONE_REVIEW_SCORE = 5;
+export const hasToneChange = event => event.rawScore > 0;
 const TIMESCALES = [.4, .8];
 const SPATIAL = ["width", "balanceDb", "correlation"];
 
@@ -219,5 +220,6 @@ export async function analyzeDiscontinuity(shared, audio, config, options = {}) 
   if (!options.includeTransitions) return high;
   const scores = others.map(x => x.changeScore), median = quantile(scores, .5);
   const threshold = others.length < 8 ? 0 : median + 3 * 1.4826 * quantile(scores.map(x => Math.abs(x - median)), .5) / sensitivity;
-  return high.concat(others.filter(x => x.changeScore >= threshold)).sort((a, b) => a.timeSec - b.timeSec);
+  // Keep the population used for the track-relative threshold unchanged.
+  return high.concat(others.filter(x => hasToneChange(x) && x.changeScore >= threshold)).sort((a, b) => a.timeSec - b.timeSec);
 }

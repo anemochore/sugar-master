@@ -107,6 +107,22 @@ function reviewBursts(audio, candidates) {
   });
 }
 
+// Use the same absolute floor even after a 16-bit source is exported at higher precision.
+const clickDeviationFloor = 1 / 32768;
+export function screenClicks(audio, clicks) {
+  return clicks.filter(({ channel, startSample: start, endSample: end }) => {
+    const samples = audio.channels[channel];
+    const left = samples[start - 1], right = samples[end];
+    if (left == null || right == null) return true;
+    // Compare with the local baseline, not the absolute signal level.
+    for (let i = start; i < end; i++) {
+      const baseline = left + (right - left) * (i - start + 1) / (end - start + 1);
+      if (Math.abs(samples[i] - baseline) > clickDeviationFloor) return true;
+    }
+    return false;
+  });
+}
+
 export async function analyzeNoise(audio, options = {}) {
   const defaults = noiseDefaults();
   const impulse = await analyzeAdaptiveDenoiseImpulse(
@@ -129,7 +145,7 @@ export async function analyzeNoise(audio, options = {}) {
   }));
   const bursts = reviewBursts(audio, microBurst.repairCandidates);
   return {
-    clicks, bursts,
+    clicks: screenClicks(audio, clicks), bursts,
     burstReview: {
       minimumScore: MINIMUM_BURST_SCORE,
       detectedCount: microBurst.repairCandidates.length,

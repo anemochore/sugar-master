@@ -356,15 +356,24 @@ input[type="checkbox"] {
   background: var(--panel2);
   flex: none;
 }
+.assessment[data-status="good"] {
+  --judgment-color: #78e49d;
+}
+.assessment[data-status="mastering_recommended"],
+.assessment[data-status="limited_improvement"] {
+  --judgment-color: #ffab58;
+}
+.assessment[data-status="source_revision_recommended"] {
+  --judgment-color: #ff7777;
+}
+#assessment-title {
+  color: var(--judgment-color, var(--bright));
+}
 .assessment-dot i {
   height: 9px;
   width: 9px;
   border-radius: 50%;
-  background: var(--accent);
-}
-.assessment[data-status="limited_improvement"] .assessment-dot i,
-.assessment[data-status="source_revision_recommended"] .assessment-dot i {
-  background: var(--amber);
+  background: var(--judgment-color, var(--dim));
 }
 .assessment p:last-child {
   margin-bottom: 0;
@@ -437,7 +446,7 @@ input[type="checkbox"] {
   box-shadow: inset 3px 0 0 var(--accent);
   background: #1d2a27;
 }
-.pair.highlighted {
+.pair.highlighted, #analysis-rows tr.highlighted {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
@@ -545,6 +554,25 @@ input[type="checkbox"] {
 }
 .panel {
   padding: 15px 16px;
+}
+#global-plan, #local-plan {
+  margin-top: 16px;
+}
+#global-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 20px;
+  margin-top: 6px;
+}
+#global-options label {
+  cursor: pointer;
+  padding-block: 4px;
+}
+#global-options input {
+  order: -1;
+}
+#global-options label:has(:checked) {
+  color: var(--accent);
 }
 .run-bar {
   display: flex;

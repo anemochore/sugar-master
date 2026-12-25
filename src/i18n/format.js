@@ -103,12 +103,20 @@ export function spectralNoiseEvidence(spectral) {
   return lines;
 }
 
+export function sunoNoiseAdvice(analysis, source, assessment) {
+  if (!analysis || source !== "suno_original") return null;
+  if (assessment && assessment.status !== "mastering_recommended") return null;
+  const relevant = analysis.findings.some((f) =>
+    (f.type === "impulse" || f.type === "microburst") &&
+    (!assessment || assessment.findingIds.includes(f.id))
+  );
+  return relevant ? advice.sunoRemaster : null;
+}
+
 export function noiseEvidence(event, channels) {
   if (event.channel != null) {
-    return [
-      channels === 1 ? noiseText.mono : noiseText.channels[event.channel],
-      noiseText.confidenceLabel(num(event.confidence)),
-    ];
+    const channel = channels === 1 ? noiseText.mono : noiseText.channels[event.channel];
+    return [text.labeled(channel, noiseText.confidenceLabel(num(event.confidence)))];
   }
   const rise = Math.max(
     ...event.regions.map((region) =>

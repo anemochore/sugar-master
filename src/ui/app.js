@@ -31,6 +31,8 @@ import {
 import {
   assessment,
   formatted,
+  globalPlan,
+  refreshLimiter,
   resultBody,
   timeline,
   workspace,
@@ -71,7 +73,14 @@ const state = {
   edits: new Map(),
   format: 24,
 };
-const need = () => engine ??= openEngine();
+function engineFor(type) {
+  // Only these requests carry the WAV needed to initialize a fresh worker.
+  if (type === "load" || type === "restore") {
+    if (!engine || engine.closed) engine = openEngine();
+  }
+  if (!engine || engine.closed) throw new Error(ui.workerFailed);
+  return engine;
+}
 const player = setupPlayer(
   (payload) => task(ui.prepareDiff, "difference", payload, () => {}),
   (message) => showError(message),
@@ -82,6 +91,16 @@ const localTypes = new Set([
   "leveler",
   "local_spectral_correction",
 ]);
+const operationSections = {
+  declick: "noise", microburst: "noise", spectral_denoise: "persistent",
+  leveler: "leveler", local_spectral_correction: "local-tone",
+  equalizer: "frequency", subsonic: "subsonic", compressor: "dynamics",
+  bass_mono: "stereo", stereo_width: "stereo", normalize: "loudness", limiter: "limiter",
+};
+const policySections = {
+  goal: "loudness", target: "loudness", ceiling: "loudness", allowLimit: "limiter",
+  eq: "frequency", width: "stereo", widthEnabled: "stereo", ranges: "local-tone",
+};
 let reportKind = "before", raw = false, reportCache;
 
 const taskPrefix = (type) => type === "render" ? "master-" : "";
@@ -140,8 +159,10 @@ function plan() {
   if (state.proposal) {
     try {
       state.plan = validatePlan(state.proposal, selected());
-      // Compare validated settings only. Bit depth is handled by re-encoding.
-      state.planKey = JSON.stringify([state.plan.policy, state.plan.operations]);
+      // Proposal permissions and explanatory metadata don't change the render.
+      state.planKey = JSON.stringify(state.plan.operations.map(
+        ({ id, type, strength, range, parameters }) => [id, type, strength, range, parameters],
+      ));
     } catch (error) {
       state.planError = error.message;
     }
@@ -150,6 +171,9 @@ function plan() {
 function setProposal(value) {
   state.assessment = value.assessment;
   state.proposal = value.proposal;
+  if (!state.proposal.operations.some((op) => op.type === "limiter")) {
+    state.edits.delete("limiter");
+  }
   for (const op of state.proposal.operations) {
     const edit = state.edits.get(op.id);
     if (edit && !op.allowedStrengths.includes(edit.strength)) {
@@ -193,7 +217,7 @@ function clearAnalysis() {
   reportCache = undefined;
   reportKind = "before";
 }
-async function task(label, type, payload, commit, onError) {
+async function task(label, type, payload, commit, onError, refresh) {
   if (state.busy) return;
   const startedAt = performance.now();
   const controller = new AbortController();
@@ -206,10 +230,16 @@ async function task(label, type, payload, commit, onError) {
   showError("", prefix);
   progressBar.removeAttribute("value");
   status.textContent = label;
-  render();
+  // Lock existing controls in place. Preserve the disabled state of dependent inputs.
+  const focusKey = type === "propose" && document.activeElement?.dataset.key;
+  const locked = document.querySelectorAll(
+    "#analysis-rows :is(input, select, button[data-key]):enabled, #plan-list button[data-key]:enabled, #global-options input:enabled",
+  );
+  for (const control of locked) control.disabled = true;
+  render("controls");
   let completed;
   try {
-    const result = await need().request(type, payload, {
+    const result = await engineFor(type).request(type, payload, {
       signal: controller.signal,
       progress: ({ stage, fraction }) => {
         if (controller.signal.aborted) return;
@@ -230,9 +260,13 @@ async function task(label, type, payload, commit, onError) {
     job = undefined;
     taskType = undefined;
     state.busy = false;
+    for (const control of locked) control.disabled = false;
   }
   try {
-    render();
+    render(refresh ?? (["load", "analyze", "restore", "propose"].includes(type) ? "all" : "controls"));
+    if (focusKey && document.activeElement === document.body) {
+      document.querySelector('[data-key="' + CSS.escape(focusKey) + '"]')?.focus({ preventScroll: true });
+    }
   } catch (error) {
     status.textContent = ui.displayFailed(label);
     showError(error.message || String(error), prefix);
@@ -252,10 +286,12 @@ async function changePolicy(keys, { resetEdits = false } = {}) {
     Object.keys(keys).map((key) => [key, state[key]]),
   );
   Object.assign(state, keys);
+  const sections = new Set(Object.keys(keys).map((key) => policySections[key]));
+  const refresh = !resetEdits && sections.size === 1 ? [...sections][0] : "all";
   await task(ui.updateProposal, "propose", { policy: policy() }, (result) => {
     if (resetEdits) state.edits.clear();
     setProposal(result);
-  }, () => Object.assign(state, saved));
+  }, () => Object.assign(state, saved), refresh);
 }
 function constrained(input) {
   if (!input.validity.valid || !Number.isFinite(input.valueAsNumber)) {
@@ -268,7 +304,13 @@ function changeNumber(input, key) {
   const value = constrained(input);
   if (value !== null) changePolicy({ [key]: value });
 }
-function listen(range) {
+function listen(range, id, row = id ? $("row-" + id) : null) {
+  state.focusId = id;
+  $("analysis-rows").querySelector(".highlighted")?.classList.remove("highlighted");
+  row?.classList.add("highlighted");
+  for (const mark of document.querySelectorAll(".mark[data-operation]")) {
+    mark.classList.toggle("active", mark.dataset.operation === id);
+  }
   const duration = state.meta.durationSec;
   if (range.endSec - range.startSec >= 0.5) player.listen(range);
   else {player.listen({
@@ -279,19 +321,19 @@ function listen(range) {
 const api = {
   page(type, page) {
     state.pages[type] = page;
-    render();
+    render(operationSections[type]);
   },
   bands(value) {
     state.bands = value;
-    render();
+    render("frequency");
   },
   curve(value) {
     state.curve = value;
-    render();
+    render("leveler");
   },
   listen,
-  listenAt(value) {
-    listen({ startSec: value, endSec: value });
+  listenAt(value, id, row) {
+    listen({ startSec: value, endSec: value }, id, row);
   },
   goal(value) {
     changePolicy({
@@ -404,7 +446,7 @@ const api = {
       operations.length,
       count - operations.length,
     );
-    render();
+    render(operationSections[type]);
   },
   edit(op, patch) {
     if (state.busy) return;
@@ -413,7 +455,7 @@ const api = {
     if (patch.strength && patch.strength !== prior.strength) delete prior.range;
     state.edits.set(op.id, { ...prior, ...patch });
     plan();
-    render();
+    render(operationSections[op.type]);
   },
 };
 async function loadFile(file) {
@@ -557,13 +599,11 @@ async function master() {
           h(
             "li",
             null,
-            types[op.type] +
-              (hasAdjustableStrength(op.type)
-                ? " / " + strengths[op.strength]
-                : "") +
-              (op.scope === "local"
-                ? " / " + interval(op.range)
-                : " / " + text.full),
+            text.labeled(
+              types[op.type],
+              (hasAdjustableStrength(op.type) ? strengths[op.strength] + " / " : "") +
+                (op.scope === "local" ? interval(op.range) : text.full),
+            ),
           )
         ),
       ),
@@ -584,16 +624,15 @@ async function master() {
     selections: selected(),
     outputOptions: { bitDepth: state.format },
   }, (result) => downloadResult(result, planKey, run));
-  if (result && !result.wav) {
-    $("master-task-status").textContent = ui.masterFailed;
-  }
+  if (result?.wav) openReport(true);
+  else if (result) $("master-task-status").textContent = ui.masterFailed;
 }
 async function changeFormat() {
   const desired = +$("bit-depth").value;
   if (state.busy || desired === state.format) return;
   if (!state.result) {
     state.format = desired;
-    render();
+    render("controls");
     return;
   }
   const { resultPlanKey, resultNumber } = state;
@@ -623,14 +662,15 @@ function markers() {
 function renderTimelines() {
   const ops = markers();
   const anchor = (op, range, position) => {
-    state.focusId = op.id;
-    if (range) listen(range);
-    else api.listenAt(position);
+    if (range) listen(range, op.id);
+    else api.listenAt(position, op.id);
     const same = state.proposal?.operations.filter((x) => x.type === op.type) ??
       [];
     const index = same.findIndex((x) => x.id === op.id);
-    if (index >= 0) state.pages[op.type] = Math.floor(index / 12);
-    render();
+    if (index >= 0 && !$("row-" + op.id)) {
+      state.pages[op.type] = Math.floor(index / 12);
+      render(operationSections[op.type]);
+    }
     const row = $("row-" + op.id);
     if (row) {
       const group = row.closest(".analysis-group");
@@ -697,7 +737,10 @@ function renderTimelines() {
     }
     return group;
   });
+  $("local-plan").hidden = !ops.length;
   $("plan-list").replaceChildren(...groups.filter(Boolean));
+}
+function renderActualTimeline() {
   if (state.result) {
     const meta = { ...state.meta, waveform: state.result.waveform };
     const operations = state.result.report.appliedOperations.filter((op) =>
@@ -705,21 +748,29 @@ function renderTimelines() {
     );
     timeline($("actual-timeline"), meta, operations, state.focusId, {
       seek: player.seek,
-      marker: (_op, range) => listen(range),
+      marker: (op, range) => listen(range, op.id),
     }, true);
   } else $("actual-timeline").replaceChildren();
 }
+let shownResult, shownFailure;
 function renderResults() {
   const result = state.result ?? state.failed;
   $("results").hidden = !result;
-  if (!result) return;
-  const v = result.report.verification;
-  $("verification-badge").textContent = judgments[v.status] ?? v.status;
-  $("verification-badge").className = "badge " + v.status;
   $("result-note").textContent = state.result
     ? ui.run(state.resultNumber) +
       (hasCurrentResult() ? ui.currentResult : ui.previousResult)
     : ui.noDownload;
+  if (shownResult === state.result && shownFailure === state.failed) return;
+  shownResult = state.result;
+  shownFailure = state.failed;
+  renderActualTimeline();
+  if (!result) {
+    $("result-body").replaceChildren();
+    return;
+  }
+  const v = result.report.verification;
+  $("verification-badge").textContent = judgments[v.status] ?? v.status;
+  $("verification-badge").className = "badge " + v.status;
   $("result-body").replaceChildren(resultBody(result.report));
   if (state.failed && state.failed !== result) {
     $("result-body").append(
@@ -784,9 +835,21 @@ function reportDialog() {
   $("dialog-body").replaceChildren(
     raw ? h("pre", null, formatLog(report)) : formatted(report),
   );
+  $("dialog-body").scrollTop = 0;
   $("copy-status").textContent = "";
 }
-function render() {
+
+function openReport(showResult = false) {
+  raw = false;
+  $("report-dialog").showModal();
+  reportDialog();
+  if (showResult) {
+    $("dialog-body").querySelector('[data-section="mastering-result"]')
+      ?.scrollIntoView({ block: "start" });
+  }
+}
+
+function render(section = "all") {
   const { busy, meta, file, before, result } = state;
   $("main").classList.toggle(
     "analysis-pending",
@@ -850,9 +913,19 @@ function render() {
     ? ui.saving(reportLabels[reportKind]) +
       (reportKind === "before" ? "" : " / " + ui.run(state.resultNumber))
     : ui.saveHint;
-  assessment(state);
-  workspace(state, api);
-  renderTimelines();
+  if (section === "all") {
+    assessment(state);
+    workspace(state, api);
+  } else if (section === "limiter") {
+    refreshLimiter(state, api);
+  } else if (section !== "controls") {
+    workspace(state, api, [section]);
+  }
+  const localSection = ["noise", "leveler", "local-tone"].includes(section);
+  if (section !== "controls" && !localSection) globalPlan(state, api);
+  if (section === "all" || localSection) {
+    renderTimelines();
+  }
   renderResults();
   player.updateBusy(busy);
 }
@@ -862,7 +935,7 @@ $("source-type").onchange = (e) => {
   if (state.before) changePolicy({ source });
   else {
     state.source = source;
-    render();
+    render("controls");
   }
 };
 $("choose-file").onclick = () => $("file-input").click();
@@ -905,16 +978,12 @@ $("download-wav").onclick = () => save("wav");
 $("download-json").onclick = () => save("json");
 $("download-log").onclick = () => save("log");
 $("dialog-download").onclick = () => save("log");
-$("view-log").onclick = () => {
-  raw = false;
-  reportDialog();
-  $("report-dialog").showModal();
-};
+$("view-log").onclick = () => openReport();
 $("close-log-top").onclick = $("close-log").onclick = () =>
   $("report-dialog").close();
 $("report-dialog").addEventListener("close", () => {
-  $("view-log").focus();
-  render();
+  $("view-log").focus({ preventScroll: true });
+  render("controls");
 });
 $("log-select").onchange = (e) => {
   reportKind = e.target.value;

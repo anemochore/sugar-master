@@ -1,13 +1,58 @@
+import { advice, ui } from "../src/i18n/index.js";
+import { noiseEvidence, sunoNoiseAdvice } from "../src/i18n/format.js";
 import { tone, ok } from "./fixtures.js";
 import { withChannels } from "../src/core/audio.js";
 import { analyze } from "../src/analyzers/index.js";
-import { analyzeNoise } from "../src/analyzers/noise.js";
+import { analyzeNoise, screenClicks } from "../src/analyzers/noise.js";
 import { proposeMastering } from "../src/mastering/advisor.js";
 import { validatePlan } from "../src/mastering/plan.js";
 import { applyMastering } from "../src/mastering/processor.js";
 import { assessFeasibility } from "../src/diagnostics/findings.js";
 
 export const analysisCases = {
+  async clickDeviationFloor() {
+    const step = 1 / 32768;
+    const samples = new Float32Array(48000);
+    samples[3746] = step;
+    samples[3778] = step;
+    samples[3794] = step;
+    samples[3834] = step;
+    samples[12000] = -step;
+    samples[24000] = .1;
+    const input = withChannels(tone({ seconds: 1 }), [samples]);
+    const { clicks } = await analyzeNoise(input);
+    ok(clicks.length === 1 && clicks[0].startSample === 24000, JSON.stringify(clicks));
+    const candidates = [100, 200].map(startSample => ({
+      channel: 0, startSample, endSample: startSample + 1,
+    }));
+    samples.fill(.125, 0, 300);
+    samples[100] -= step;
+    samples[200] += 2 * step;
+    const retained = screenClicks(input, candidates);
+    ok(retained.length === 1 && retained[0].startSample === 200);
+  },
+  sunoNoiseAdviceFollowsJudgment() {
+    const sourceType = "suno_original";
+    const click = { id: "click-1", type: "impulse", confidence: "high", repairability: "repairable" };
+    const burst = { id: "burst-1", type: "microburst", confidence: "review", repairability: "partial" };
+    const sub = { ...click, id: "subsonic_energy", type: "subsonic_energy", confidence: "measured" };
+    const analysis = { findings: [click] };
+    const overall = () => sunoNoiseAdvice(analysis, sourceType, assessFeasibility(analysis, { sourceType }));
+    ok(overall() === advice.sunoRemaster);
+    for (const source of ["unknown", "mastered", "suno_remastered"]) {
+      ok(sunoNoiseAdvice(analysis, source) === null);
+    }
+    analysis.findings = [burst];
+    ok(sunoNoiseAdvice(analysis, sourceType) === advice.sunoRemaster && overall() === null);
+    analysis.findings = [burst, sub];
+    ok(assessFeasibility(analysis).status === "mastering_recommended" && overall() === null);
+    analysis.findings = [{ ...burst, type: "spectral_noise" }];
+    ok(sunoNoiseAdvice(analysis, sourceType) === null);
+  },
+  clickLabels() {
+    ok(ui.selection("클릭음 제거", 5, 5) === "클릭음 제거: 5 / 5 선택");
+    ok(noiseEvidence({ channel: 0, confidence: .81 }, 2).join(" / ") === "왼쪽 채널: 신뢰도 0.81");
+  },
   async noiseAnalysisDoesNotChangeAudio() {
     const src = tone({ frequency: 420, seconds: 1.2, stereo: true });
     const left = src.channels[0].slice();

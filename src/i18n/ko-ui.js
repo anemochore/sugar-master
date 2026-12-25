@@ -4,7 +4,10 @@ export const ui = {
   pending: "분석 후 확인할 수 있어.",
   noProposal: "현재 설정에서 엔진이 제안한 보정이 없어.",
   ratio: "에너지 비율",
-  applyLocal: "국소 음색 보정 적용",
+  operationLabels: {
+    local_spectral_correction: "국소 음색 보정 적용",
+    normalize: "적용(최종 게인으로 조정)",
+  },
   strengthHelp: "국소 음색 보정 강도 안내",
   listen: "청취",
   pendingRange: "영향 범위가 확인되면 보정할 수 있어.",
@@ -19,7 +22,7 @@ export const ui = {
   eqInFour: "전역 EQ 설정은 4대역 보기에서 조정해.",
   shareGuide:
     "대역별 비중은 채널별 에너지를 평균한 뒤 가청 대역 전체에서 각 대역이 차지하는 비율을 구한 값이야.",
-  eqGuide: "곡 전체 EQ / 조건을 충족한 대역의 행에 청취 제안이 표시돼.",
+  eqGuide: "곡 전체 EQ: 조건을 충족한 대역의 행에 청취 제안이 표시돼.",
   eqIdle: "0 dB / 대기",
   peakGuide:
     "제안 EQ는 중심 주파수 주변에 적용돼. 게인을 직접 입력하면 해당 행의 넓은 대역을 조절해.",
@@ -58,6 +61,7 @@ export const ui = {
   scoreColumns: ["검출 시점", "구간 변화 점수", "음색 변화 점수 (10점 만점)"],
   dynamics: "다이내믹 측정",
   stereo: "스테레오와 모노 호환성",
+  manualWidth: "스테레오 폭 조절 (수동)",
   unityWidth: "1.00은 원본 폭 유지",
   originalLevel: "원본 음량",
   listenClip: "풀스케일 반복 구간 청취",
@@ -66,6 +70,14 @@ export const ui = {
   samples: "연속 샘플",
   custom: "직접 지정",
   targetLufs: "목표 LUFS",
+  limiterStatus: {
+    keep: "목표가 원본 음량 유지라서 음량을 높이기 위한 리미터를 제안하지 않아.",
+    unmeasured: "통합 음량이나 True Peak를 측정할 수 없어 리미터가 필요한지 판단할 수 없어.",
+    unneeded: "현재 목표 음량과 True Peak 상한에서는 추가로 피크를 줄일 필요가 없어.",
+    source: "원본 수정이 우선이라 리미터를 제안하지 않아.",
+    dynamics: "이미 다이내믹이 제한돼 있어서 피크를 더 줄이는 리미터를 제안하지 않아.",
+    offered: "게인만으로 목표 음량에 도달하기 어려워. 아래 리미터를 따로 선택해야 마스터링에 적용돼.",
+  },
   targetHelp:
     "Suno에서 만들었고 리마스터하지 않은 곡은 기본 목표 음량으로 −14 LUFS를 권장해. True Peak 상한은 기본값인 −1 dBTP를 권장해.",
   spectrum: "스펙트럼 특성",
@@ -113,13 +125,13 @@ export const ui = {
   period: "시간 구간",
   status: "상태",
   planned: "적용 예정",
-  previousResult: " / 이전 설정의 결과",
-  currentResult: " / 현재 설정의 결과",
+  previousResult: ": 이전 설정의 결과",
+  currentResult: ": 현재 설정의 결과",
   noDownload: "저장 가능한 WAV가 없어.",
   lastFailure: "최근 실행의 검증 실패 내역",
   byAnalysis: "분석 결과에 따라 제안",
   noSuggestion: "제안 없음",
-  noSelection: "선택된 보정 없음 / 원본 유지",
+  noSelection: "선택된 보정 없음: 원본 유지",
   saveHint: "분석을 완료하면 보고서를 저장할 수 있어.",
   copied: "LOG를 복사했어.",
   copySource: "복사할 원시 LOG",
@@ -129,11 +141,11 @@ export const ui = {
   pause: "일시 정지",
   originalA: "원본 A",
   masterB: "마스터 B",
-  matchedDiff: "B − A / 동일 음량 차분",
-  rawDiff: "B − A / 원시 차분",
+  matchedDiff: "B − A: 동일 음량 차분",
+  rawDiff: "B − A: 원시 차분",
   noMatch: " / 음량 일치 불가",
   aborted: "취소됨",
-  workerFailed: "오디오 Worker 실행 실패",
+  workerFailed: "오디오 Worker 실행 실패. WAV를 다시 선택하면 새 Worker로 시도해.",
   busy: "오디오 작업이 이미 진행 중이야.",
   noRender: "다시 인코딩할 보정 결과가 없어.",
   noComparison: "비교할 마스터가 없어.",
@@ -167,6 +179,10 @@ export const ui = {
   settings: "마스터링 설정",
   optional: "선택 적용",
   plan: "구간별 검사 및 마스터링 실행",
+  globalPlan: "곡 전체 보정",
+  localPlan: "구간별 보정",
+  planGain: (gain) => "최종 게인 조정 (예상 " + gain + ")",
+  planWidth: (scale) => "스테레오 폭 조절 (" + scale + "배)",
   marker: "마커를 선택하면 해당 구간을 청취할 수 있어.",
   cancelMaster: "마스터링 취소",
   reset: "권장값 복원",
@@ -206,7 +222,7 @@ export const ui = {
   noRange: text.noRange,
   applyTo: (label) => label + " 적용",
   onlyDetected: (range) => range + " / 검출 구간만 적용",
-  count: (type, n) => type + " " + n + "개",
+  count: (type, n) => type + ": " + n + "개",
   curve: (strength) => "구간별 " + strength + " 게인 곡선",
   previewCount: (n, duration) => "미리보기 구간 " + n + "개 / 총 " + duration,
   chosenRange: (range) => "선택한 보정 범위 " + range,
@@ -220,20 +236,20 @@ export const ui = {
   elapsed: (seconds) => " (" + seconds + "초)",
   completed: (label, elapsed) => label + " 완료" + elapsed,
   batch: (type, enabled, count, excluded) =>
-    type + " " + count + (enabled ? "개 선택" : "개 해제") +
+    type + ": " + count + (enabled ? "개 선택" : "개 해제") +
     (excluded ? " / 기존 계획과 충돌하는 " + excluded + "개 제외" : ""),
   cached: (size) =>
     "이 분석을 브라우저에 저장했어 (WAV와 분석 데이터 약 " + size +
     "). ?resume=1로 다시 열 수 있어.",
   selection: (type, selected, count) =>
-    type + " / " + selected + " / " + count + " 선택",
+    type + ": " + selected + " / " + count + " 선택",
   run: (n) => "실행 " + n,
   fileMeta: (duration, rate, channels, depth, encoding) =>
     duration + " / " + rate + " / " + channels + "채널 / " + depth + "비트 " +
     encoding,
   planSummary: (global, local, review) =>
     "전역 " + global + "개 / 국소 " + local + "개 / 청취 검토 " + review + "개",
-  saving: (title) => "저장할 보고서 / " + title,
+  saving: (title) => "저장할 보고서: " + title,
   listenRange: (range) => "청취 범위 " + range,
-  playFailed: (message) => "재생 실패 / " + message,
+  playFailed: (message) => "재생 실패: " + message,
 };

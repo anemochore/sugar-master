@@ -33,6 +33,7 @@ import {
   signed,
   changeScores,
   spectralNoiseEvidence,
+  sunoNoiseAdvice,
   subsonicReference,
   suggestedRange,
   time,
@@ -51,7 +52,7 @@ const section = (title, lines = [], headers, rows) => ({
 
 const heading = (title, lines = []) => ({ title, lines, major: true });
 
-function analysisSections(analysis, title, leveler) {
+function analysisSections(analysis, title, leveler, source) {
   const {
     info,
     loudness,
@@ -98,7 +99,7 @@ function analysisSections(analysis, title, leveler) {
         ["microburst", noise.bursts, text.reviewCount],
       ]
     ) {
-      noiseLines.push(join(noiseFindingLabels[key][0], count(events.length)));
+      noiseLines.push(text.labeled(noiseFindingLabels[key][0], count(events.length)));
       if (events.length) noiseLines.push(advice[key]);
       for (const event of events) {
         noiseLines.push(
@@ -107,12 +108,13 @@ function analysisSections(analysis, title, leveler) {
       }
     }
   }
-  noiseLines.push(...spectralNoiseEvidence(noise.spectral));
+  const remaster = sunoNoiseAdvice(analysis, source);
+  if (remaster) noiseLines.push(remaster);
   blocks.push(section(sectionTitles.noise, noiseLines));
 
   // The selected source policy determines which leveler segments can actually be proposed.
   const levelLines = leveler
-    ? [join(types.leveler, text.correctionCount(leveler.length))]
+    ? [text.labeled(types.leveler, text.correctionCount(leveler.length))]
     : notes("level_variation");
   if (leveler?.length) levelLines.push(advice.level_variation);
   if (levelLines.length) {
@@ -156,6 +158,7 @@ function analysisSections(analysis, title, leveler) {
     );
   }
   blocks.push(
+    section(sectionTitles.persistent, spectralNoiseEvidence(noise.spectral)),
     section(sectionTitles["local-tone"], changes),
     section(sectionTitles.subsonic, [
       join(
@@ -374,17 +377,18 @@ export function reportSections(report) {
   ];
   if (assessment) {
     const ids = new Set(assessment.findingIds);
-    blocks.push(section(join(text.assessment, judgments[assessment.status]), [
+    blocks.push(section(text.labeled(text.assessment, judgments[assessment.status]), [
       text.basis(ids.size),
       ...(before?.findings ?? []).filter((f) => ids.has(f.id)).map((f) =>
         findingLine(f, before)
       ),
+      ...[sunoNoiseAdvice(before, assessment.sourceType, assessment)].filter(Boolean),
       ...assessment.cautions.map((code) => issues[code] ?? code),
     ]));
   }
   if (before) {
     const leveler = proposal?.operations.filter((op) => op.type === "leveler");
-    blocks.push(...analysisSections(before, reportLabels.before, leveler));
+    blocks.push(...analysisSections(before, reportLabels.before, leveler, proposal?.policy.sourceType ?? assessment?.sourceType));
   }
   if (proposal) {
     const chosen = new Map(plan?.operations.map((op) => [op.id, op]));
@@ -409,7 +413,7 @@ export function reportSections(report) {
     );
   }
   if (plan || appliedOperations.length || verification) {
-    blocks.push(heading(text.masteringResult));
+    blocks.push({ ...heading(text.masteringResult), key: "mastering-result" });
   }
   if (appliedOperations.length) {
     blocks.push(

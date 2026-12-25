@@ -24,12 +24,31 @@ export const masteringCases = {
     ok(exportName(input, "after", "log") === "songs/추재 [clarity].sugar-master.output.log");
     ok(exportName(input, "master", "wav") === "songs/추재 [clarity].sugar-master.wav");
   },
+  async limiterProposalReasons() {
+    const audio = tone({ seconds: 1 });
+    const before = await analyze(audio, { noise: false });
+    const test = async (status, options = {}, findings = [], integratedLufs = -16) => {
+      const loudness = { ...before.loudness, integratedLufs, truePeakDbtp: -4 };
+      const proposal = await proposeMastering(audio, { ...before, loudness, findings }, null,
+        { allowLimiting: true, targetLufs: -10, ...options });
+      ok(proposal.limiterStatus === status, proposal.limiterStatus);
+      const limiter = proposal.operations.find(op => op.type === "limiter");
+      ok(!!limiter === (status === "offered") && !limiter?.selectedByDefault);
+    };
+    await test("disabled", { allowLimiting: false });
+    await test("keep", { targetLufs: null });
+    await test("unmeasured", {}, [], null);
+    await test("unneeded", { targetLufs: -14 });
+    await test("source", {}, [{ id: "printed_clipping", severity: "severe", confidence: "measured", repairability: "notRepairable" }]);
+    await test("dynamics", {}, [{ id: "restricted_dynamics", severity: "moderate", repairability: "notRepairable" }]);
+    await test("offered");
+  },
   async reportUsesSameLevelerPolicy() {
     const source = changingTone();
     const analysis = await analyze(source, { noise: false });
     const proposal = await proposeMastering(source, analysis, null, { sourceType: "mastered" });
     const count = proposal.operations.filter(op => op.type === "leveler").length;
-    const summary = "레벨러 / 보정 후보 " + count + "개";
+    const summary = "레벨러: 보정 후보 " + count + "개";
     const log = formatLog(createReport({ before: analysis, after: analysis, proposal }));
     ok(log.split(summary).length === 3, log);
     const output = formatLog(createReport({ after: analysis, outputPolicy: proposal.policy }));
@@ -131,7 +150,8 @@ export const masteringCases = {
     const rate = input.sampleRate;
     const sustained = createAudio(rate, [Float64Array.from({ length: rate * 8 }, (_, i) =>
       Math.sin(i * 2 * Math.PI * 385 / rate) * (i < rate * 4 ? .09 : .55))]);
-    const transition = await analyze(sustained, { noise: false });
+    const transition = await analyze(sustained, { noise: false, includeTransitions: true });
+    ok(transition.discontinuities.length === 0, "a gain step alone should not appear as a tone change");
     ok(transition.leveler.segments.strong.length > 0, "the preview still shows gain changes");
     const proposed = await proposeMastering(sustained, transition, null, options);
     ok(!proposed.operations.some(item => item.type === "leveler"));

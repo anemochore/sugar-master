@@ -31,6 +31,7 @@ import {
   peakReviewMessage,
   changeScores,
   spectralNoiseEvidence,
+  sunoNoiseAdvice,
   subsonicReference,
   suggestedRange,
 } from "../i18n/format.js";
@@ -76,7 +77,7 @@ const findingSections = {
   persistent_band_peak: "frequency",
   impulse: "noise",
   microburst: "noise",
-  spectral_noise: "noise",
+  spectral_noise: "persistent",
   subsonic_energy: "subsonic",
   level_variation: "leveler",
   spectral_discontinuity: "local-tone",
@@ -217,9 +218,7 @@ function operation(state, api, op, extras, candidateLabel) {
       check(
         candidateLabel
           ? text.apply
-          : hasRangeSetup
-          ? ui.applyLocal
-          : types[op.type] ?? op.type,
+          : ui.operationLabels[op.type] ?? types[op.type] ?? op.type,
         value.enabled,
         (enabled) => api.edit(op, { enabled }),
         {
@@ -267,7 +266,7 @@ function operation(state, api, op, extras, candidateLabel) {
         )
         : null,
       op.scope === "local" && range
-        ? button(ui.listen, () => api.listen(range), { class: "text-button" })
+        ? button(ui.listen, () => api.listen(range, op.id), { class: "text-button" })
         : null,
       adjustableStrength
         ? note(text.recommended + " " + strengths[op.recommendedStrength])
@@ -290,11 +289,12 @@ function operation(state, api, op, extras, candidateLabel) {
 const local = ["declick", "microburst", "leveler", "local_spectral_correction"];
 const pageSize = 12;
 function candidates(state, api, type, ops, left, right, output, countLabel) {
+  const label = type === "declick" ? noiseFindingLabels.impulse[0] : types[type];
   output.push(row(
     h(
       "div",
       { class: "candidate-group-heading" },
-      h("h4", null, types[type]),
+      h("h4", null, label),
       note(countLabel ?? text.candidates(ops.length)),
       ops.length && type === "microburst" ? note(advice.microburst) : null,
       ops.length && type === "declick" ? note(advice.impulse) : null,
@@ -326,7 +326,7 @@ function candidates(state, api, type, ops, left, right, output, countLabel) {
   if (ops.length > pageSize) {
     output.push(
       row(
-        note(ui.count(types[type], ops.length)),
+        note(ui.count(label, ops.length)),
         h(
           "div",
           { class: "page-controls" },
@@ -385,560 +385,628 @@ function drawLine(points, className, description, kind = "wave", fixedScale) {
   ctx.stroke();
   return canvas;
 }
-function renderGroups(state, api) {
+function globalLabel(op, strength) {
+  const p = op.parameters;
+  if (op.type === "normalize") return ui.planGain(signed(p.expectedGainDb));
+  if (op.type === "equalizer") {
+    return types.equalizer + " (" + names[p.bandId] + " " + signed(p.gainDb) + ")";
+  }
+  const label = types[op.type] ?? op.type;
+  return hasAdjustableStrength(op.type) ? label + " (" + strengths[strength] + ")" : label;
+}
+
+export function globalPlan(state, api) {
+  const target = $("global-options");
+  const focus = target.contains(document.activeElement) && document.activeElement.dataset.key;
+  const options = [];
+  for (const op of state.proposal?.operations ?? []) {
+    if (op.scope !== "global" || op.type === "stereo_width") continue;
+    const value = current(state, op);
+    options.push(check(
+      globalLabel(op, value.strength),
+      value.enabled,
+      (enabled) => api.edit(op, { enabled }),
+      { "data-key": "global:" + op.id },
+    ));
+  }
+  // Keep the manual scale available when switching it off removes the proposal.
+  if (state.meta?.channels === 2 && state.width !== 1) {
+    options.push(check(ui.planWidth(num(state.width)), state.widthEnabled, api.enableWidth,
+      { "data-key": "global:stereo-width" }));
+  }
+  $("global-plan").hidden = !options.length;
+  target.replaceChildren(...options);
+  if (focus) target.querySelector('[data-key="' + CSS.escape(focus) + '"]')?.focus({ preventScroll: true });
+}
+
+function limiterContent(state, api) {
+  const status = state.proposal?.limiterStatus;
+  if (!state.allowLimit || !status || status === "disabled") return [];
+  const limit = state.proposal.operations.find((op) => op.type === "limiter");
+  const content = [note(ui.limiterStatus[status])];
+  if (limit) {
+    content.push(operation(state, api, limit, note(
+      text.peakReduction + " " + num(limit.parameters.maxReductionDb, "dB", 0),
+    )));
+  }
+  return content;
+}
+
+export function refreshLimiter(state, api) {
+  $("analysis-section-loudness").querySelector('[data-key="allowLimit"]').checked = state.allowLimit;
+  const empty = $("no-level-proposal");
+  if (empty) empty.hidden = state.allowLimit;
+  const slot = $("limiter-proposal");
+  const restoreFocus = slot.contains(document.activeElement);
+  slot.replaceChildren(...limiterContent(state, api));
+  if (restoreFocus) slot.querySelector("input")?.focus({ preventScroll: true });
+}
+
+function renderGroups(state, api, sections) {
+  const wanted = (key) => !sections || sections.includes(key);
   const b = state.before, ops = state.proposal?.operations ?? [];
   const all = (type) => ops.filter((x) => x.type === type);
   const single = (type) => all(type)[0];
   const out = [];
   const disabled = state.busy || !b;
-  const views = { four: ui.four, seven: ui.seven, detail: ui.detail };
-  out.push(
-    header(
-      "frequency",
-      field(
-        ui.bandView,
-        pick(views, state.bands, api.bands, disabled, "bands"),
+  if (wanted("frequency")) {
+    const views = { four: ui.four, seven: ui.seven, detail: ui.detail };
+    out.push(
+      header(
+        "frequency",
+        field(
+          ui.bandView,
+          pick(views, state.bands, api.bands, disabled, "bands"),
+        ),
       ),
-    ),
-  );
-  if (!b) out.push(row(empty(), note(ui.manualEq)));
-  else {
-    const bands = b.spectrum.displayBands;
-    const viewBands = state.bands === "four"
-      ? bands
-      : state.bands === "seven"
-      ? b.spectrum.bhBands
-      : b.spectrum.referenceGrid.densityDb.map((dbfs, i) => ({
-        id: String(i),
-        frequency: TEM_HIGH_RES_FREQUENCIES[i],
-        dbfs,
-        status: dbfs === null ? "unavailable" : "measured",
-      }));
-    for (const entry of viewBands ?? []) {
+    );
+    if (!b) out.push(row(empty(), note(ui.manualEq)));
+    else {
+      const bands = b.spectrum.displayBands;
+      const viewBands = state.bands === "four"
+        ? bands
+        : state.bands === "seven"
+        ? b.spectrum.bhBands
+        : b.spectrum.referenceGrid.densityDb.map((dbfs, i) => ({
+          id: String(i),
+          frequency: TEM_HIGH_RES_FREQUENCIES[i],
+          dbfs,
+          status: dbfs === null ? "unavailable" : "measured",
+        }));
+      for (const entry of viewBands ?? []) {
+        out.push(
+          row(
+            band(entry),
+            state.bands === "four" ? eqRow(entry) : note(ui.eqInFour),
+          ),
+        );
+      }
       out.push(
         row(
-          band(entry),
-          state.bands === "four" ? eqRow(entry) : note(ui.eqInFour),
+          state.bands === "detail" ? null : note(
+            ui.shareGuide,
+          ),
+          note(
+            ui.eqGuide,
+          ),
         ),
       );
     }
-    out.push(
-      row(
-        state.bands === "detail" ? null : note(
-          ui.shareGuide,
+    function eqRow(b) {
+      const op = ops.find((x) => x.id === "eq-" + b.id);
+      const recommendation = op?.parameters.suggestedGainDb;
+      const peak = op?.parameters.peakReview;
+      const value = state.eq[b.id] ?? op?.parameters.gainDb ?? 0;
+      return h(
+        "div",
+        { class: "control-group" },
+        field(
+          "EQ " + (b.label ?? names[b.id] ?? b.id),
+          numeric(
+            value,
+            { min: -2, max: 2, step: .1 },
+            (input) => api.eq(b.id, input),
+            {
+              disabled: disabled || b.status === "unavailable",
+              "data-key": "eq:" + b.id,
+            },
+          ),
         ),
-        note(
-          ui.eqGuide,
-        ),
-      ),
-    );
+        op
+          ? check(
+            text.apply,
+            current(state, op).enabled,
+            (enabled) => api.edit(op, { enabled }),
+            { disabled, "data-key": op.id + ":on" },
+          )
+          : note(ui.eqIdle),
+        peak
+          ? note(
+            peakReviewMessage(peak),
+          )
+          : recommendation == null
+          ? null
+          : note(bassReviewMessage(op.parameters.lowEndReliance)),
+        peak
+          ? note(
+            state.eq[b.id] == null ? ui.peakGuide : ui.manualGuide,
+          )
+          : null,
+      );
+    }
   }
-  function eqRow(b) {
-    const op = ops.find((x) => x.id === "eq-" + b.id);
-    const recommendation = op?.parameters.suggestedGainDb;
-    const peak = op?.parameters.peakReview;
-    const value = state.eq[b.id] ?? op?.parameters.gainDb ?? 0;
-    return h(
-      "div",
-      { class: "control-group" },
-      field(
-        "EQ " + (b.label ?? names[b.id] ?? b.id),
-        numeric(
-          value,
-          { min: -2, max: 2, step: .1 },
-          (input) => api.eq(b.id, input),
-          {
-            disabled: disabled || b.status === "unavailable",
-            "data-key": "eq:" + b.id,
+  if (wanted("noise")) {
+    out.push(
+      header("noise"),
+    );
+    if (!b) out.push(row(empty(), noProposal()));
+    else {
+      const found = new Map(
+        [...b.noise.clicks, ...b.noise.bursts].map((x) => [x.id, x]),
+      );
+      for (const type of ["declick", "microburst"]) {
+        const candidatesOfType = all(type);
+        candidates(
+          state,
+          api,
+          type,
+          candidatesOfType,
+          (op) => {
+            const detection = found.get(op.id);
+            return info(
+              interval(detection.range),
+              note(noiseEvidence(detection, b.info.channels).join(" / ")),
+              details(ui.detection, detection),
+            );
           },
-        ),
-      ),
-      op
-        ? check(
-          text.apply,
-          current(state, op).enabled,
-          (enabled) => api.edit(op, { enabled }),
-          { disabled, "data-key": op.id + ":on" },
-        )
-        : note(ui.eqIdle),
-      peak
-        ? note(
-          peakReviewMessage(peak),
-        )
-        : recommendation == null
-        ? null
-        : note(bassReviewMessage(op.parameters.lowEndReliance)),
-      peak
-        ? note(
-          state.eq[b.id] == null ? ui.peakGuide : ui.manualGuide,
-        )
-        : null,
-    );
-  }
-  out.push(
-    header("noise"),
-  );
-  if (!b) out.push(row(empty(), noProposal()));
-  else {
-    const found = new Map(
-      [...b.noise.clicks, ...b.noise.bursts].map((x) => [x.id, x]),
-    );
-    for (const type of ["declick", "microburst"]) {
-      const candidatesOfType = all(type);
-      candidates(
-        state,
-        api,
-        type,
-        candidatesOfType,
-        (op) => {
-          const detection = found.get(op.id);
-          return info(
-            interval(detection.range),
-            note(noiseEvidence(detection, b.info.channels).join(" / ")),
-            details(ui.detection, detection),
-          );
-        },
-        null,
-        out,
-        type === "microburst"
-          ? text.reviewCount(candidatesOfType.length)
-          : undefined,
-      );
+          null,
+          out,
+          type === "microburst"
+            ? text.reviewCount(candidatesOfType.length)
+            : undefined,
+        );
+      }
+      const remaster = sunoNoiseAdvice(b, state.source);
+      if (remaster) out.push(row(note(remaster), null, { id: "suno-remaster" }));
     }
+  }
+  if (wanted("persistent")) {
     out.push(
+      header("persistent"),
       row(
-        info(
-          noiseFindingLabels.spectral_noise[0],
+        b ? h("div", null,
           spectralNoiseEvidence(b.noise.spectral).map(note),
           details(ui.noiseData, b.noise.spectral),
-        ),
+        ) : empty(),
         operation(state, api, single("spectral_denoise")),
       ),
     );
   }
-  out.push(
-    header("subsonic"),
-    row(
-      b
-        ? info(
-          text.sub,
-          note(num(b.spectrum.subsonicDbfs, "dBFS")),
-          note(subsonicReference(b.spectrum)),
-        )
-        : empty(),
-      operation(state, api, single("subsonic")),
-    ),
-  );
-  out.push(header("leveler"));
-  if (!b) out.push(row(empty(), noProposal()));
-  else {
-    const curve = b.leveler.curves[state.curve];
-    const previewScale = b.leveler.curves.strong.reduce(
-      (max, gainDb) => Math.max(max, Math.abs(gainDb)),
-      1,
-    );
-    const segments = b.leveler.segments[state.curve] ?? [];
-    const totalDuration = segments.reduce(
-      (total, segment) => total + segment.durationSec,
-      0,
-    );
+  if (wanted("subsonic")) {
     out.push(
+      header("subsonic"),
       row(
-        h(
-          "div",
-          { class: "leveler-analysis" },
-          info(
-            ui.originalPeak,
-            note(
-              ui.peakGuideChart,
-            ),
-            drawLine(
-              b.leveler.envelopeDb,
-              "curve-canvas",
-              ui.peakChart,
-              "curve",
-            ),
-            details(ui.window, {
-              windowSec: b.leveler.windowSec,
-              hopSec: b.leveler.hopSec,
-              targetDb: b.leveler.targetDb,
-              risk: b.leveler.risk,
-            }),
-          ),
-          info(
-            ui.preview,
-            h(
-              "div",
-              { class: "control-group" },
-              field(
-                ui.fullPreview,
-                pick(
-                  { weak: ui.step1, medium: ui.step2, strong: ui.step3 },
-                  state.curve,
-                  api.curve,
-                  false,
-                  "curve",
-                ),
-              ),
-            ),
-            note(
-              ui.previewGuide,
-            ),
-            drawLine(
-              curve ?? [],
-              "curve-canvas",
-              ui.gainChart,
-              "curve",
-              previewScale,
-            ),
-            note(
-              ui.previewCount(segments.length, time(totalDuration, 1)),
-            ),
-          ),
-        ),
-        null,
+        b
+          ? info(
+            text.sub,
+            note(num(b.spectrum.subsonicDbfs, "dBFS")),
+            note(subsonicReference(b.spectrum)),
+          )
+          : empty(),
+        operation(state, api, single("subsonic")),
       ),
     );
-    const levelerOps = all("leveler");
-    candidates(
-      state,
-      api,
-      "leveler",
-      levelerOps,
-      (op) => {
-        const strength = current(state, op).strength;
-        const range = op.parameters.ranges[strength];
-        const evidence = op.parameters.evidence?.[strength];
-        return info(
-          interval(range),
-          evidence
-            ? note(
-              levelContrast(evidence),
-            )
-            : null,
-          details(ui.segmentData, evidence),
-        );
-      },
-      (op) => {
-        const sel = current(state, op),
-          range = op.parameters.ranges[sel.strength],
-          hop = b.leveler.hopSec;
-        const curve = b.leveler.curves[sel.strength].slice(
-          Math.floor(range.startSec / hop),
-          Math.ceil(range.endSec / hop) + 1,
-        );
-        return drawLine(
-          curve,
-          "curve-canvas",
-          ui.curve(strengths[sel.strength]),
-          "curve",
-        );
-      },
-      out,
-      text.correctionCount(levelerOps.length),
-    );
   }
-  out.push(header("local-tone"));
-  if (!b) out.push(row(empty(), noProposal()));
-  else {
-    const events = new Map(b.discontinuities.map((x) => [x.id, x]));
-    const review = all("local_spectral_correction");
-    candidates(
-      state,
-      api,
-      "local_spectral_correction",
-      review,
-      (op) => {
-        const event = events.get(op.findingIds[0]);
-        return info(
-          labelDetection(event),
-          note(changeScores(event)),
-          note(changeDescription(event)),
-          note(
-            detectionRanges(event),
-          ),
-          button(ui.listenHere, () => api.listenAt(event.timeSec), {
-            class: "text-button",
-          }),
-          table(
-            [ui.band, ui.energyDelta],
-            event.displayBands.map(
-              (b) => [names[b.id] ?? b.id, signed(b.changeDb)],
-            ),
-          ),
-          details(ui.evidence, event),
-        );
-      },
-      (op) => {
-        const event = events.get(op.findingIds[0]);
-        if (!op.parameters.bands.length) {
-          return note(ui.noBand);
-        }
-        const suggestion = event.rangeSuggestion;
-        const draft = suggestion?.range;
-        const confirmed = state.ranges[event.id];
-        const value = confirmed ?? draft;
-        const suggestedInUse = confirmed && draft &&
-          confirmed.startSec === draft.startSec &&
-          confirmed.endSec === draft.endSec;
-        const start = numeric(
-          +(value?.startSec ?? event.timeSec).toFixed(3),
-          { min: 0, max: b.info.durationSec, step: .001 },
-          (input) => input.setCustomValidity(""),
-          { disabled, required: true },
-        );
-        const end = numeric(
-          value ? +value.endSec.toFixed(3) : "",
-          { min: 0, max: b.info.durationSec, step: .001 },
-          (input) => input.setCustomValidity(""),
-          { disabled, required: true },
-        );
-        return h(
-          "div",
-          { class: "local-eq-range" },
-          draft
-            ? h(
-              "div",
-              null,
+  if (wanted("leveler")) {
+    out.push(header("leveler"));
+    if (!b) out.push(row(empty(), noProposal()));
+    else {
+      const curve = b.leveler.curves[state.curve];
+      const previewScale = b.leveler.curves.strong.reduce(
+        (max, gainDb) => Math.max(max, Math.abs(gainDb)),
+        1,
+      );
+      const segments = b.leveler.segments[state.curve] ?? [];
+      const totalDuration = segments.reduce(
+        (total, segment) => total + segment.durationSec,
+        0,
+      );
+      out.push(
+        row(
+          h(
+            "div",
+            { class: "leveler-analysis" },
+            info(
+              ui.originalPeak,
               note(
-                suggestedRange(suggestion),
+                ui.peakGuideChart,
               ),
+              drawLine(
+                b.leveler.envelopeDb,
+                "curve-canvas",
+                ui.peakChart,
+                "curve",
+              ),
+              details(ui.window, {
+                windowSec: b.leveler.windowSec,
+                hopSec: b.leveler.hopSec,
+                targetDb: b.leveler.targetDb,
+                risk: b.leveler.risk,
+              }),
+            ),
+            info(
+              ui.preview,
               h(
                 "div",
                 { class: "control-group" },
-                button(ui.listenSuggestion, () => api.listen(draft), {
-                  "data-key": op.id + ":suggested-listen",
-                }),
-                button(
-                  suggestedInUse ? ui.usingSuggestion : ui.useSuggestion,
-                  () => api.confirmRange(event.id, draft),
-                  {
-                    disabled: disabled || suggestedInUse,
-                    "data-key": op.id + ":use-range",
-                  },
+                field(
+                  ui.fullPreview,
+                  pick(
+                    { weak: ui.step1, medium: ui.step2, strong: ui.step3 },
+                    state.curve,
+                    api.curve,
+                    false,
+                    "curve",
+                  ),
                 ),
               ),
-            )
-            : note(ui.insufficientRange),
-          h(
-            "details",
-            { open: !draft },
-            h("summary", null, ui.customRange),
-            h(
-              "div",
-              { class: "control-group" },
-              field(ui.start, start),
-              field(ui.end, end),
-              button(
-                ui.useInput,
-                () => api.range(event.id, start, end),
-                {
-                  disabled,
-                },
+              note(
+                ui.previewGuide,
+              ),
+              drawLine(
+                curve ?? [],
+                "curve-canvas",
+                ui.gainChart,
+                "curve",
+                previewScale,
+              ),
+              note(
+                ui.previewCount(segments.length, time(totalDuration, 1)),
               ),
             ),
           ),
-          note(
-            op.range ? ui.chosenRange(interval(op.range)) : ui.selectRange,
-          ),
-        );
-      },
-      out,
-      text.reviewChanges(review.length, TONE_REVIEW_SCORE),
-    );
-    const reference = b.discontinuities.filter((event) => event.anomalyLevel === "low");
-    if (reference.length) {
-      out.push(row(
-        h(
-          "details",
-          { open: true },
-          h("summary", null, text.referenceChanges(reference.length, TONE_REVIEW_SCORE)),
-          table([...ui.scoreColumns, ui.listen], reference.map((event) => [
-            time(event.timeSec, 3),
-            num(event.changeScore),
-            num(event.rawScore),
-            button(ui.listen, () => api.listenAt(event.timeSec), {
+          null,
+        ),
+      );
+      const levelerOps = all("leveler");
+      candidates(
+        state,
+        api,
+        "leveler",
+        levelerOps,
+        (op) => {
+          const strength = current(state, op).strength;
+          const range = op.parameters.ranges[strength];
+          const evidence = op.parameters.evidence?.[strength];
+          return info(
+            interval(range),
+            evidence
+              ? note(
+                levelContrast(evidence),
+              )
+              : null,
+            details(ui.segmentData, evidence),
+          );
+        },
+        (op) => {
+          const sel = current(state, op),
+            range = op.parameters.ranges[sel.strength],
+            hop = b.leveler.hopSec;
+          const curve = b.leveler.curves[sel.strength].slice(
+            Math.floor(range.startSec / hop),
+            Math.ceil(range.endSec / hop) + 1,
+          );
+          return drawLine(
+            curve,
+            "curve-canvas",
+            ui.curve(strengths[sel.strength]),
+            "curve",
+          );
+        },
+        out,
+        text.correctionCount(levelerOps.length),
+      );
+    }
+  }
+  if (wanted("local-tone")) {
+    out.push(header("local-tone"));
+    if (!b) out.push(row(empty(), noProposal()));
+    else {
+      const events = new Map(b.discontinuities.map((x) => [x.id, x]));
+      const review = all("local_spectral_correction");
+      candidates(
+        state,
+        api,
+        "local_spectral_correction",
+        review,
+        (op) => {
+          const event = events.get(op.findingIds[0]);
+          return info(
+            labelDetection(event),
+            note(changeScores(event)),
+            note(changeDescription(event)),
+            note(
+              detectionRanges(event),
+            ),
+            button(ui.listenHere, () => api.listenAt(event.timeSec, op.id), {
               class: "text-button",
             }),
-          ])),
-        ),
-        note(ui.referenceHint),
-      ));
+            table(
+              [ui.band, ui.energyDelta],
+              event.displayBands.map(
+                (b) => [names[b.id] ?? b.id, signed(b.changeDb)],
+              ),
+            ),
+            details(ui.evidence, event),
+          );
+        },
+        (op) => {
+          const event = events.get(op.findingIds[0]);
+          if (!op.parameters.bands.length) {
+            return note(ui.noBand);
+          }
+          const suggestion = event.rangeSuggestion;
+          const draft = suggestion?.range;
+          const confirmed = state.ranges[event.id];
+          const value = confirmed ?? draft;
+          const suggestedInUse = confirmed && draft &&
+            confirmed.startSec === draft.startSec &&
+            confirmed.endSec === draft.endSec;
+          const start = numeric(
+            +(value?.startSec ?? event.timeSec).toFixed(3),
+            { min: 0, max: b.info.durationSec, step: .001 },
+            (input) => input.setCustomValidity(""),
+            { disabled, required: true },
+          );
+          const end = numeric(
+            value ? +value.endSec.toFixed(3) : "",
+            { min: 0, max: b.info.durationSec, step: .001 },
+            (input) => input.setCustomValidity(""),
+            { disabled, required: true },
+          );
+          return h(
+            "div",
+            { class: "local-eq-range" },
+            draft
+              ? h(
+                "div",
+                null,
+                note(
+                  suggestedRange(suggestion),
+                ),
+                h(
+                  "div",
+                  { class: "control-group" },
+                  button(ui.listenSuggestion, () => api.listen(draft, op.id), {
+                    "data-key": op.id + ":suggested-listen",
+                  }),
+                  button(
+                    suggestedInUse ? ui.usingSuggestion : ui.useSuggestion,
+                    () => api.confirmRange(event.id, draft),
+                    {
+                      disabled: disabled || suggestedInUse,
+                      "data-key": op.id + ":use-range",
+                    },
+                  ),
+                ),
+              )
+              : note(ui.insufficientRange),
+            h(
+              "details",
+              { open: !draft },
+              h("summary", null, ui.customRange),
+              h(
+                "div",
+                { class: "control-group" },
+                field(ui.start, start),
+                field(ui.end, end),
+                button(
+                  ui.useInput,
+                  () => api.range(event.id, start, end),
+                  {
+                    disabled,
+                  },
+                ),
+              ),
+            ),
+            note(
+              op.range ? ui.chosenRange(interval(op.range)) : ui.selectRange,
+            ),
+          );
+        },
+        out,
+        text.reviewChanges(review.length, TONE_REVIEW_SCORE),
+      );
+      const reference = b.discontinuities.filter((event) => event.anomalyLevel === "low");
+      if (reference.length) {
+        out.push(row(
+          h(
+            "details",
+            { open: true },
+            h("summary", null, text.referenceChanges(reference.length, TONE_REVIEW_SCORE)),
+            table([...ui.scoreColumns, ui.listen], reference.map((event) => [
+              time(event.timeSec, 3),
+              num(event.changeScore),
+              num(event.rawScore),
+              button(ui.listen, (e) => api.listenAt(event.timeSec, undefined, e.currentTarget.closest("tr")), {
+                class: "text-button",
+              }),
+            ])),
+          ),
+          note(ui.referenceHint),
+        ));
+      }
     }
   }
   const items = (group, keys) =>
     b ? keys.map((key) => note(metric(key, b[group]))) : empty();
-  out.push(
-    header("dynamics"),
-    row(
-      info(
-        ui.dynamics,
-        items("dynamics", ["dr", "plrDb", "crestFactorDb"]),
-        items("loudness", ["loudnessRangeLu"]),
+  if (wanted("dynamics")) {
+    out.push(
+      header("dynamics"),
+      row(
+        info(
+          ui.dynamics,
+          items("dynamics", ["dr", "plrDb", "crestFactorDb"]),
+          items("loudness", ["loudnessRangeLu"]),
+        ),
+        operation(state, api, single("compressor")),
       ),
-      operation(state, api, single("compressor")),
-    ),
-  );
-  const bass = single("bass_mono");
-  const stereoControlsDisabled = disabled || b?.info.channels !== 2;
-  out.push(
-    header("stereo"),
-    row(
-      info(
-        ui.stereo,
-        items("stereo", ["width", "correlation", "balanceDb", "monoLossDb"]),
-      ),
-      h(
-        "div",
-        null,
-        h(
-          "div",
-          { class: "operation-head" },
-          check(types.stereo_width, state.widthEnabled, api.enableWidth, {
-            disabled: stereoControlsDisabled,
-            "data-key": "stereo-width:on",
-          }),
+    );
+  }
+  if (wanted("stereo")) {
+    const bass = single("bass_mono");
+    const stereoControlsDisabled = disabled || b?.info.channels !== 2;
+    out.push(
+      header("stereo"),
+      row(
+        info(
+          ui.stereo,
+          items("stereo", ["width", "correlation", "balanceDb", "monoLossDb"]),
         ),
         h(
           "div",
-          { class: "control-group" },
-          field(
-            text.width,
-            numeric(state.width, { min: .8, max: 1.2, step: .01 }, api.width, {
-              disabled: stereoControlsDisabled || !state.widthEnabled,
-              "data-key": "width",
+          null,
+          operation(state, api, bass),
+          h(
+            "div",
+            { class: "operation-head" },
+            check(ui.manualWidth, state.widthEnabled, api.enableWidth, {
+              disabled: stereoControlsDisabled,
+              "data-key": "stereo-width:on",
             }),
           ),
-          state.widthEnabled ? note(ui.unityWidth) : null,
-        ),
-        bass ? operation(state, api, bass) : null,
-      ),
-    ),
-  );
-  const norm = single("normalize"), limit = single("limiter");
-  out.push(
-    header("loudness"),
-    row(
-      info(
-        ui.originalLevel,
-        items("loudness", [
-          "integratedLufs",
-          "truePeakDbtp",
-          "samplePeakDbfs",
-          "rmsDbfs",
-        ]),
-        items("qc", [
-          "hardClipEvents",
-          "longestHardClipRun",
-          "clipEvents",
-          "dcOffsetDbfs",
-        ]),
-        b?.qc.hardClipExamples?.length
-          ? h(
-            "details",
-            null,
-            h("summary", null, ui.listenClip),
-            table(
-              [ui.time, ui.channel, ui.samples, ui.listen],
-              b.qc.hardClipExamples.map((example) => [
-                interval(example),
-                b.info.channels === 1
-                  ? noiseText.mono
-                  : example.channel === 0
-                  ? "L"
-                  : "R",
-                String(example.samples),
-                button(ui.listen, () => api.listen(example), {
-                  class: "text-button",
-                }),
-              ]),
+          h(
+            "div",
+            { class: "control-group" },
+            field(
+              text.width,
+              numeric(state.width, { min: .8, max: 1.2, step: .01 }, api.width, {
+                disabled: stereoControlsDisabled || !state.widthEnabled,
+                "data-key": "width",
+              }),
             ),
-          )
-          : null,
-      ),
-      h(
-        "div",
-        null,
-        h(
-          "div",
-          { class: "control-group" },
-          field(
-            text.target,
-            pick(
-              {
-                auto: reasons.SUNO_ORIGINAL_SUGGESTION,
-                keep: text.keep,
-                "-18": "−18 LUFS",
-                "-16": "−16 LUFS",
-                "-14": "−14 LUFS",
-                "-12": "−12 LUFS",
-                "-10": "−10 LUFS",
-                custom: ui.custom,
-              },
-              state.goal,
-              api.goal,
-              disabled,
-              "goal",
-            ),
+            state.widthEnabled ? note(ui.unityWidth) : null,
           ),
-          state.goal === "custom"
-            ? field(
-              ui.targetLufs,
-              numeric(
-                state.target,
-                { min: -40, max: -6, step: .1 },
-                api.target,
-                { disabled, "data-key": "target" },
+        ),
+      ),
+    );
+  }
+  if (wanted("loudness")) {
+    const norm = single("normalize");
+    out.push(
+      header("loudness"),
+      row(
+        info(
+          ui.originalLevel,
+          items("loudness", [
+            "integratedLufs",
+            "truePeakDbtp",
+            "samplePeakDbfs",
+            "rmsDbfs",
+          ]),
+          items("qc", [
+            "hardClipEvents",
+            "longestHardClipRun",
+            "clipEvents",
+            "dcOffsetDbfs",
+          ]),
+          b?.qc.hardClipExamples?.length
+            ? h(
+              "details",
+              null,
+              h("summary", null, ui.listenClip),
+              table(
+                [ui.time, ui.channel, ui.samples, ui.listen],
+                b.qc.hardClipExamples.map((example) => [
+                  interval(example),
+                  b.info.channels === 1
+                    ? noiseText.mono
+                    : example.channel === 0
+                    ? "L"
+                    : "R",
+                  String(example.samples),
+                  button(ui.listen, (e) => api.listen(example, undefined, e.currentTarget.closest("tr")), {
+                    class: "text-button",
+                  }),
+                ]),
               ),
             )
             : null,
-          field(
-            text.peakCeiling,
-            numeric(
-              state.ceiling,
-              { min: -12, max: 0, step: .1 },
-              api.ceiling,
-              { disabled, "data-key": "peak" },
+        ),
+        h(
+          "div",
+          null,
+          h(
+            "div",
+            { class: "control-group" },
+            field(
+              text.target,
+              pick(
+                {
+                  auto: reasons.SUNO_ORIGINAL_SUGGESTION,
+                  keep: text.keep,
+                  "-18": "−18 LUFS",
+                  "-16": "−16 LUFS",
+                  "-14": "−14 LUFS",
+                  "-12": "−12 LUFS",
+                  "-10": "−10 LUFS",
+                  custom: ui.custom,
+                },
+                state.goal,
+                api.goal,
+                disabled,
+                "goal",
+              ),
+            ),
+            state.goal === "custom"
+              ? field(
+                ui.targetLufs,
+                numeric(
+                  state.target,
+                  { min: -40, max: -6, step: .1 },
+                  api.target,
+                  { disabled, "data-key": "target" },
+                ),
+              )
+              : null,
+            field(
+              text.peakCeiling,
+              numeric(
+                state.ceiling,
+                { min: -12, max: 0, step: .1 },
+                api.ceiling,
+                { disabled, "data-key": "peak" },
+              ),
             ),
           ),
+          norm
+            ? operation(
+              state,
+              api,
+              norm,
+              note(
+                estimatedGain(norm.parameters),
+              ),
+            )
+            : h("div", { id: "no-level-proposal", hidden: state.allowLimit }, noProposal()),
+          note(
+            ui.targetHelp,
+          ),
+          check(
+            reasons.EXPLICIT_LIMITING_ALLOWED,
+            state.allowLimit,
+            api.allowLimit,
+            {
+              disabled,
+              "data-key": "allowLimit",
+            },
+          ),
+          h("div", { id: "limiter-proposal", role: "status" }, ...limiterContent(state, api)),
         ),
-        norm
-          ? operation(
-            state,
-            api,
-            norm,
-            note(
-              estimatedGain(norm.parameters),
-            ),
-          )
-          : noProposal(),
-        note(
-          ui.targetHelp,
-        ),
-        check(
-          reasons.EXPLICIT_LIMITING_ALLOWED,
-          state.allowLimit,
-          api.allowLimit,
-          {
-            disabled,
-            "data-key": "allowLimit",
-          },
-        ),
-        limit
-          ? operation(
-            state,
-            api,
-            limit,
-            note(
-              text.peakReduction + " " +
-                num(limit.parameters.maxReductionDb, "dB", 0),
-            ),
-          )
-          : null,
       ),
-    ),
-  );
-  if (b) {
+    );
+  }
+  if (b && wanted("extra")) {
     out.push(
       header("extra"),
       row(
@@ -973,7 +1041,7 @@ export function assessment(state) {
             "span",
             null,
             h("strong", null, judgments[status]),
-            " / " + description,
+            ": " + description,
           )
         ),
       ),
@@ -988,8 +1056,9 @@ export function assessment(state) {
     return;
   }
   $("assessment").dataset.status = a.status;
-  $("assessment-title").textContent = judgments[a.status] ?? a.status;
+  $("assessment-title").textContent = text.labeled(text.assessment, judgments[a.status] ?? a.status);
   $("assessment-summary").textContent = text.basis(a.findingIds.length);
+  const remaster = sunoNoiseAdvice(state.before, state.source, a);
   $("assessment-reasons").replaceChildren(
     ...state.before.findings.filter((x) => a.findingIds.includes(x.id)).map(
       (f) => {
@@ -1011,12 +1080,13 @@ export function assessment(state) {
         );
       },
     ),
+    remaster ? note(remaster) : "",
     a.cautions.length
       ? note(a.cautions.map((code) => issues[code] ?? code).join(" / "))
       : "",
   );
 }
-export function workspace(state, api) {
+export function workspace(state, api, sections) {
   const focus = document.activeElement?.dataset.key;
   const target = $("analysis-rows");
   const collapsed = state.collapsedAnalysisSections ??= new Set();
@@ -1040,11 +1110,11 @@ export function workspace(state, api) {
   }
   const noiseSummary = Object.entries(noiseFindingLabels)
     .filter(([type]) => noiseCounts.has(type))
-    .map(([type, [label, unit]]) => label + " " + noiseCounts.get(type) + unit)
+    .map(([type, [label, unit]]) => text.labeled(label, noiseCounts.get(type) + unit))
     .join(" / ");
   const groups = new Map();
   let group;
-  for (const entry of renderGroups(state, api)) {
+  for (const entry of renderGroups(state, api, sections)) {
     if (entry.section) {
       const { section, controls } = entry;
       const title = sectionTitles[section];
@@ -1069,7 +1139,7 @@ export function workspace(state, api) {
             ui.method(title),
             section === "local-tone" && state.before?.discontinuities.length
               ? [sectionSources[section], ...state.before.discontinuities.map((event) =>
-                time(event.timeSec, 3) + " / " + changeScores(event)
+                text.labeled(time(event.timeSec, 3), changeScores(event))
               )].join("\n")
               : sectionSources[section],
           ),
@@ -1093,9 +1163,18 @@ export function workspace(state, api) {
       group.append(entry);
     }
   }
-  target.replaceChildren(
-    ...sectionOrder.map((section) => groups.get(section)).filter(Boolean),
-  );
+  if (sections) {
+    for (const [key, next] of groups) {
+      const current = $("analysis-section-" + key);
+      // Keep the heading, tooltip, expanded state and all other sections intact.
+      for (const old of Array.from(current.children).slice(1)) old.remove();
+      current.append(...Array.from(next.children).slice(1));
+    }
+  } else {
+    target.replaceChildren(
+      ...sectionOrder.map((section) => groups.get(section)).filter(Boolean),
+    );
+  }
   if (focus) {
     Array.from($("analysis-rows").querySelectorAll("[data-key]")).find((x) =>
       x.dataset.key === focus
@@ -1151,11 +1230,12 @@ export function timeline(
         : op.requiresReview
         ? "review"
         : "excluded";
-      const markerLabel = types[type] + " / " +
+      const markerLabel = types[type] + ": " +
         (range ? interval(range) : time(position, 3) + " / " + ui.noRange);
       const marker = button(" ", () => callbacks.marker(op, range, position), {
         class: "mark " + disposition + (active === op.id ? " active" : ""),
         "data-kind": type,
+        "data-operation": op.id,
         title: markerLabel,
         "aria-label": markerLabel,
       });
@@ -1172,7 +1252,7 @@ export function timeline(
       h(
         "div",
         { class: "track" },
-        h("div", { class: "track-name" }, types[type] + " / " + marks.length),
+        h("div", { class: "track-name" }, text.labeled(types[type], marks.length)),
         track,
       ),
     );
@@ -1290,9 +1370,9 @@ export function resultBody(report) {
 }
 export function formatted(report) {
   const result = h("div", null);
-  for (const { title, lines, headers, rows, major } of reportSections(report)) {
+  for (const { title, lines, headers, rows, major, key } of reportSections(report)) {
     if (major) result.append(h("hr", null));
-    result.append(h(major ? "h2" : "h3", null, title));
+    result.append(h(major ? "h2" : "h3", key ? { "data-section": key } : null, title));
     for (const line of lines) result.append(note(line));
     if (rows?.length) result.append(table(headers, rows));
   }

@@ -93,26 +93,40 @@ def run(client, samples, downloads, dev, quick):
         judgments = client.js("""(async()=>{
           const {assessFeasibility}=await import('/src/diagnostics/findings.js');
           const {assessment}=await import('/src/ui/views.js');
-          const cases=[[],[{severity:'minor',repairability:'repairable',confidence:'measured'}],
+          const cases=[[],[{type:'impulse',severity:'minor',repairability:'repairable',confidence:'high'}],
             [{severity:'moderate',repairability:'partial',confidence:'measured'}],
             [{severity:'severe',repairability:'notRepairable',confidence:'measured'}]];
           return cases.map(list=>{
             const findings=list.map((value,i)=>({...value,id:'test-'+i,message:'판정 테스트',range:null}));
             const before={info:{durationSec:1},findings};
-            assessment({assessment:assessFeasibility(before),before});
+            const source='suno_original';
+            assessment({assessment:assessFeasibility(before,{sourceType:source}),before,source});
+            if ($id('assessment-reasons').textContent.includes('Suno에서 리마스터') !==
+                (findings[0]?.type==='impulse')) throw Error('Unexpected remaster advice');
             return [$id('assessment').dataset.status,$id('assessment-title').textContent];
           });
         })()""", True)
         assert judgments == [
-            ["good", "양호"], ["mastering_recommended", "마스터링 권장"],
-            ["limited_improvement", "제한적 개선 가능"], ["source_revision_recommended", "원본 수정 권장"],
+            ["good", "종합 판정: 양호"], ["mastering_recommended", "종합 판정: 마스터링 권장"],
+            ["limited_improvement", "종합 판정: 제한적 개선 가능"], ["source_revision_recommended", "종합 판정: 원본 수정 권장"],
         ]
+        # Fail the first worker like a module load error, then retry without a reload.
+        client.js("""{
+          const OriginalWorker = window.Worker;
+          window.Worker = class extends EventTarget {
+            constructor() { super(); window.Worker = OriginalWorker; }
+            postMessage() { queueMicrotask(() => this.dispatchEvent(new ErrorEvent('error'))); }
+            terminate() {}
+          };
+        }""")
+        client.file(samples / "Meereslied.wav")
+        client.wait("$id('error').textContent.includes('Worker') && !$id('choose-file').disabled", "failed worker")
         client.js("""{
           const data=new DataTransfer();
           data.items.add(new File(['not a WAV'],'invalid.wav',{type:'audio/wav'}));
           $id('drop-zone').dispatchEvent(new DragEvent('drop',{dataTransfer:data,bubbles:true,cancelable:true}));
         }""")
-        client.wait("!$id('error').hidden && $id('analyze').disabled", "invalid dropped WAV")
+        client.wait("!$id('error').hidden && !$id('error').textContent.includes('Worker') && $id('analyze').disabled", "invalid dropped WAV")
     client.file(samples / "Meereslied.wav")
     client.wait("!$id('source-type').disabled && /Meereslied/.test($id('file-name').textContent)", "WAV load")
     assert client.js("$id('source-type').value==='' && $id('analyze').disabled")
@@ -166,8 +180,41 @@ def run(client, samples, downloads, dev, quick):
     expected_bursts = 4 if new_burst_screen else 27
     expected_summary = f"검토 후보 {expected_bursts}개" if new_burst_screen else "검출 921개 / 검토 표시 27개"
     assert client.js(f"document.querySelectorAll('[data-kind=microburst]').length==={expected_bursts}")
+    assert client.js("""(() => {
+      const marks = $id('plan-timeline').querySelectorAll('[data-kind=microburst]');
+      const first = $id('row-' + marks[0].dataset.operation);
+      const second = $id('row-' + marks[1].dataset.operation);
+      marks[0].click();
+      if (!first.classList.contains('highlighted')) return false;
+      second.querySelector('button.text-button').click();
+      return $id('analysis-rows').querySelectorAll('.highlighted').length === 1 &&
+        second.classList.contains('highlighted') && marks[1].classList.contains('active') &&
+        !marks[0].classList.contains('active');
+    })()""")
+    client.click("mini-stop")
     summary_text = client.js("$id('analysis-rows').textContent")
+    assert client.js("$id('row-group-declick').querySelector('h4').textContent==='클릭음'")
     assert "지속 잡음 완화 (experimental)" in summary_text
+    assert client.js("""[...$id('analysis-rows').querySelectorAll('.analysis-group')].map(
+        group=>group.dataset.section)""") == [
+        "frequency", "noise", "leveler", "persistent", "local-tone",
+        "subsonic", "dynamics", "stereo", "loudness", "extra",
+    ]
+    assert client.js("""$id('analysis-section-persistent').querySelector('.number').textContent==='04' &&
+        $id('analysis-section-persistent').contains(document.querySelector('[data-key="spectral-denoise:on"]')) &&
+        !$id('analysis-section-noise').textContent.includes('지속 잡음') &&
+        $id('analysis-source-noise').textContent.includes('Suno에서 리마스터') &&
+        !$id('row-suno-remaster')""")
+    client.js("""window.limiting = document.querySelector('[data-key=allowLimit]');
+        window.wave = $id('plan-timeline').querySelector('canvas');
+        window.noiseGroup = $id('row-group-microburst');
+        limiting.focus();
+        limiting.click()""")
+    client.wait("!$id('reset').disabled && $id('limiter-proposal').textContent.includes('원본 음량 유지')", "no target limiter reason")
+    assert client.js("limiting.isConnected && document.activeElement===limiting && wave.isConnected && noiseGroup.isConnected")
+    client.js("limiting.click()")
+    client.wait("!$id('reset').disabled && !$id('limiter-proposal').textContent", "disable limiting")
+
     denoise_off = """!document.querySelector('[data-key="spectral-denoise:on"]').checked &&
       document.querySelector('[data-key="spectral-denoise:strength"]').disabled"""
     assert client.js(denoise_off)
@@ -178,9 +225,9 @@ def run(client, samples, downloads, dev, quick):
     client.wait("$id('plan-list').querySelectorAll('td').length>0", "candidate table")
     assert client.js(f"$id('plan-list').querySelectorAll('tbody tr').length==={expected_bursts}")
     client.js("""$id('plan-list').querySelector('[data-key="batch-select:microburst"]').click()""")
-    assert client.js(f"$id('plan-list').textContent.includes('{expected_bursts} / {expected_bursts} 선택')")
+    assert client.js(f"$id('plan-list').textContent.includes('마이크로 버스트: {expected_bursts} / {expected_bursts} 선택')")
     client.js("""$id('plan-list').querySelector('[data-key="batch-clear:microburst"]').click()""")
-    assert client.js(f"$id('plan-list').textContent.includes('0 / {expected_bursts} 선택')")
+    assert client.js(f"$id('plan-list').textContent.includes('마이크로 버스트: 0 / {expected_bursts} 선택')")
 
     assert client.js("document.querySelector('[id^=row-local-eq-] input[type=checkbox]').disabled")
     assert client.js("$id('analysis-rows').textContent.includes('청취 구간 제안 3:56.696–3:58.846')")
@@ -198,6 +245,9 @@ def run(client, samples, downloads, dev, quick):
     assert client.js("document.querySelector('[data-kind=local_spectral_correction].planned')!==null")
     client.js("""document.querySelector('[data-key="spectral-denoise:on"]').click()""")
     assert not client.js(denoise_off)
+    assert client.js("""document.querySelector('[data-key="global:spectral-denoise"]').checked""")
+    client.js("""document.querySelector('[data-key="global:spectral-denoise"]').click()""")
+    assert client.js(denoise_off)
     client.click("reset")
     client.wait("!$id('reset').disabled && document.querySelector('[id^=row-local-eq-] input[type=checkbox]').disabled",
                 "restore unconfirmed range")
@@ -226,7 +276,7 @@ def run(client, samples, downloads, dev, quick):
     client.click("log-raw")
     before_log = client.js("$id('dialog-body').textContent")
     for phrase in ["지속 잡음 완화 (experimental)", "3:56.696", "음색 변화 점수 9.32점 (10점 만점)", "지속 잡음 완화 기준 충족",
-                   "저역 컷 청취 제안", "검토 후보 4개", "제한적 개선 가능"]:
+                   "저역 컷 청취 제안", "검토 후보 4개", "종합 판정: 제한적 개선 가능"]:
         assert phrase in before_log and phrase in formatted_text, phrase
     for phrase in ["spectral_drop", "limited_improvement", "LOCAL_HIGH_FREQUENCY_RESIDUAL", "지속 고역 잔차"]:
         assert phrase not in before_log and phrase not in formatted_text, phrase
@@ -245,15 +295,49 @@ def run(client, samples, downloads, dev, quick):
     assert before_log_path.read_text(encoding="utf-8") == before_log
     client.change("#source-type", "suno_original")
     client.wait("!$id('master').disabled && $id('target-summary').textContent.includes('-14')", "policy change")
+    assert client.js("$id('row-suno-remaster').textContent.includes('Suno에서 리마스터')")
     for op in client.js("""[...document.querySelectorAll('[data-key$=":on"]:checked')].map(x=>x.dataset.key)"""):
         if op != "normalize:on":
             client.js(f'document.querySelector(\'[data-key="{op}"]\').click()')
     assert client.js("[...document.querySelectorAll('[data-key]')].find(x=>x.dataset.key==='normalize:on').checked")
+    assert client.js("""(() => {
+      const gain = () => document.querySelector('[data-key="global:normalize"]');
+      const original = () => document.querySelector('[data-key="normalize:on"]');
+      if (!gain().checked || !gain().parentElement.textContent.includes('+2.00 dB')) return false;
+      gain().click();
+      if (original().checked || !$id('master').disabled) return false;
+      original().click();
+      return gain().checked && !$id('master').disabled && $id('plan-summary').textContent.includes('전역 1개');
+    })()""")
     client.click("master")
     if client.js("$id('review-dialog').open"):
         client.js("$id('review-dialog').querySelector('[value=accept]').click()")
     client.wait("!$id('download-wav').disabled", "verified master")
+    client.wait("$id('report-dialog').open && $id('log-select').value==='master'", "automatic master report")
+    assert client.js("""(() => {
+      const body = $id('dialog-body');
+      const heading = body.querySelector('[data-section="mastering-result"]');
+      return heading.textContent==='마스터링 결과' && body.textContent.includes('출력 분석') &&
+        Math.abs(heading.getBoundingClientRect().top - body.getBoundingClientRect().top) < 2;
+    })()""")
+    client.click("close-log")
     assert client.js("$id('master').disabled && $id('result-note').textContent.includes('현재 설정')")
+    client.js("""window.savedResult = $id('result-body').firstElementChild;
+        window.savedWave = $id('plan-timeline').querySelector('canvas');
+        window.permission = document.querySelector('[data-key=allowLimit]');
+        permission.click()""")
+    client.wait("!$id('reset').disabled && $id('limiter-proposal').textContent.includes('추가로 피크')", "unneeded limiter")
+    assert client.js("permission.isConnected && savedResult.isConnected && savedWave.isConnected && $id('master').disabled && $id('result-note').textContent.includes('현재 설정')")
+    client.change("[data-key=goal]", "-10")
+    client.wait("""!$id('reset').disabled && !!document.querySelector('[data-key="limiter:on"]')""", "limiter offered")
+    assert not client.js("""document.querySelector('[data-key="limiter:on"]').checked""")
+    client.js("""document.querySelector('[data-key="limiter:on"]').click()""")
+    assert client.js("""document.querySelector('[data-key="limiter:on"]').checked""")
+    client.js("document.querySelector('[data-key=allowLimit]').click()")
+    client.wait("!$id('reset').disabled && !$id('limiter-proposal').textContent", "remove limiter")
+    client.change("[data-key=goal]", "auto")
+    client.wait("!$id('reset').disabled && $id('master').disabled && $id('result-note').textContent.includes('현재 설정')", "original render restored")
+    assert client.js("savedResult.isConnected && savedWave.isConnected")
     client.change("[data-key=bands]", "seven")
     assert client.js("$id('master').disabled")
     client.change("[data-key=bands]", "four")
@@ -263,6 +347,7 @@ def run(client, samples, downloads, dev, quick):
     client.js(toggle_eq)
     client.wait("$id('master').disabled && $id('result-note').textContent.includes('현재 설정')", "restored master plan")
     client.click("view-log")
+    assert client.js("$id('report-dialog').open && $id('dialog-body').scrollTop===0")
     client.change("#log-select", "after")
     assert client.js("$id('dialog-body').textContent.includes('출력 분석')")
     client.click("close-log")
@@ -347,6 +432,7 @@ def run(client, samples, downloads, dev, quick):
         wav_path.unlink()
         client.change("#bit-depth", 16)
         client.wait("$id('task-status').textContent==='WAV 형식 변경 완료'", "verified 16-bit re-export")
+        assert client.js("!$id('report-dialog').open")
         client.click("download-wav")
         wait_until(wav_path.is_file)
         assert int.from_bytes(wav_path.open("rb").read(36)[34:36], "little") == 16

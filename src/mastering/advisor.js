@@ -168,6 +168,7 @@ export async function proposeMastering(audio, analysis, assessment = null, optio
 
   const { integratedLufs, truePeakDbtp } = analysis.loudness;
   const peakCeiling = policy.truePeakCeilingDbtp;
+  let limiterStatus = policy.targetLufs === null ? "keep" : "unmeasured";
   if (truePeakDbtp !== null && (policy.targetLufs !== null && integratedLufs !== null || truePeakDbtp > peakCeiling)) {
     const desiredGainDb = policy.targetLufs !== null && integratedLufs !== null ? policy.targetLufs - integratedLufs : Math.min(0, peakCeiling - truePeakDbtp);
     const feasibleGainDb = Math.min(clamp(desiredGainDb, -12, 12), peakCeiling - truePeakDbtp);
@@ -176,13 +177,19 @@ export async function proposeMastering(audio, analysis, assessment = null, optio
       estimatedLufs: integratedLufs === null ? null : integratedLufs + feasibleGainDb,
     }, { scope: "global", selectedByDefault: !constrained, requiresReview: constrained,
       repairability: "repairable", reasonCodes: [policy.targetReason, ...(feasibleGainDb < desiredGainDb - .1 ? ["PEAK_LIMITS_GAIN"] : [])] });
-    if (desiredGainDb > feasibleGainDb + .1 && policy.allowLimiting && !constrained &&
-        !analysis.findings.some(f => f.id === "restricted_dynamics")) {
+    if (policy.targetLufs !== null && integratedLufs !== null) {
+      if (desiredGainDb <= feasibleGainDb + .1) limiterStatus = "unneeded";
+      else if (constrained) limiterStatus = "source";
+      else if (analysis.findings.some(f => f.id === "restricted_dynamics")) limiterStatus = "dynamics";
+      else limiterStatus = "offered";
+    }
+    if (policy.allowLimiting && limiterStatus === "offered") {
       add("limiter", "limiter", all, { ceilingDbtp: peakCeiling, maxReductionDb: 1 },
         { scope: "global", reasonCodes: ["EXPLICIT_LIMITING_ALLOWED"], limitations: ["PEAK_ONLY_LIMITER_WITH_TRUE_PEAK_RECHECK"] });
     }
   }
   return { schemaVersion: SCHEMA_VERSION, policyVersion: POLICY_VERSION, source: analysis.info,
+    limiterStatus: policy.allowLimiting ? limiterStatus : "disabled",
     analysisSettings: analysis.settings, assessmentStatus: assessment.status, policy, operations: result,
     levelerCurve: result.some(op => op.type === "leveler") ?
       { curves: analysis.leveler.curves, hopSec: analysis.leveler.hopSec } : null };
