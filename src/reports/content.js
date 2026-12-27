@@ -12,6 +12,7 @@ import {
   reasons,
   reportLabels,
   sectionTitles,
+  textureMethods,
   skipped,
   sources,
   strengths,
@@ -32,7 +33,7 @@ import {
   num,
   signed,
   changeScores,
-  spectralNoiseEvidence,
+  dynamicEqEvidence,
   sunoNoiseAdvice,
   subsonicReference,
   suggestedRange,
@@ -158,7 +159,9 @@ function analysisSections(analysis, title, leveler, source) {
     );
   }
   blocks.push(
-    section(sectionTitles.persistent, spectralNoiseEvidence(noise.spectral)),
+    section(sectionTitles.persistent, noise.dynamicEq?.methods && noise.dynamicEq.range
+      ? Object.entries(textureMethods).flatMap(([key, name]) => [name, ...dynamicEqEvidence(noise.dynamicEq.methods[key])])
+      : dynamicEqEvidence(noise.dynamicEq)),
     section(sectionTitles["local-tone"], changes),
     section(sectionTitles.subsonic, [
       join(
@@ -252,6 +255,7 @@ export function appliedRow(op, comparison, channels) {
   }
   const s = op.actualSettings;
   const details = [
+    op.type === "dynamic_eq" && textureMethods[s.method],
     hasAdjustableStrength(op.type) && strengths[op.strength],
     text.apply,
   ];

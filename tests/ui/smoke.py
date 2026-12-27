@@ -54,6 +54,7 @@ class DevTools:
         return result.get("result", {}).get("value")
 
     def wait(self, condition, description):
+        print("Checking", description, flush=True)
         def check():
             if self.errors:
                 raise AssertionError(self.errors)
@@ -62,7 +63,7 @@ class DevTools:
         try:
             return wait_until(check)
         except TimeoutError as error:
-            detail = self.js("[document.title,document.querySelector('#task-status')?.textContent,document.querySelector('#error')?.textContent]")
+            detail = self.js("[document.title,document.querySelector('#task-status')?.textContent,document.querySelector('#error')?.textContent,document.querySelector('#mini-mode')?.textContent,document.querySelector('#global-options')?.textContent]")
             raise AssertionError(f"{description}: {detail}") from error
 
     def click(self, id_):
@@ -194,15 +195,15 @@ def run(client, samples, downloads, dev, quick):
     client.click("mini-stop")
     summary_text = client.js("$id('analysis-rows').textContent")
     assert client.js("$id('row-group-declick').querySelector('h4').textContent==='클릭음'")
-    assert "지속 잡음 완화 (experimental)" in summary_text
+    assert "고역 질감 완화" in summary_text
     assert client.js("""[...$id('analysis-rows').querySelectorAll('.analysis-group')].map(
         group=>group.dataset.section)""") == [
         "frequency", "noise", "leveler", "persistent", "local-tone",
         "subsonic", "dynamics", "stereo", "loudness", "extra",
     ]
     assert client.js("""$id('analysis-section-persistent').querySelector('.number').textContent==='04' &&
-        $id('analysis-section-persistent').contains(document.querySelector('[data-key="spectral-denoise:on"]')) &&
-        !$id('analysis-section-noise').textContent.includes('지속 잡음') &&
+        $id('analysis-section-persistent').contains(document.querySelector('[data-key="dynamic-eq:on"]')) &&
+        !$id('analysis-section-noise').textContent.includes('고역 잡음성 성분') &&
         $id('analysis-source-noise').textContent.includes('Suno에서 리마스터') &&
         !$id('row-suno-remaster')""")
     client.js("""window.limiting = document.querySelector('[data-key=allowLimit]');
@@ -215,8 +216,24 @@ def run(client, samples, downloads, dev, quick):
     client.js("limiting.click()")
     client.wait("!$id('reset').disabled && !$id('limiter-proposal').textContent", "disable limiting")
 
-    denoise_off = """!document.querySelector('[data-key="spectral-denoise:on"]').checked &&
-      document.querySelector('[data-key="spectral-denoise:strength"]').disabled"""
+    denoise_off = """!document.querySelector('[data-key="dynamic-eq:on"]').checked &&
+      !document.querySelector('[data-key="dynamic-eq:strength"]')"""
+    assert client.js(denoise_off)
+    for key, label in [("eq-preview", "다이내믹 EQ"), ("eq-original", "원본 듣기")]:
+        client.js(f"document.querySelector('[data-key={key}]').click()")
+        client.wait(f"$id('mini-mode').textContent==='{label}' && !$id('audio').paused && Math.abs($id('audio').duration-6)<.01", key)
+        client.click("mini-stop")
+        assert client.js("$id('audio').paused")
+    client.js("document.querySelector('[data-key=texture-pin]').click(); window.pinned=$id('listen-range').textContent")
+    for method, name in [("wiener", "위너 필터"), ("subtract", "주파수별 차감"), ("static", "일반 EQ"), ("dynamic", "다이내믹 EQ")]:
+        client.change("[data-key=texture-method]", method)
+        client.wait(f"!$id('reset').disabled && $id('global-options').textContent.includes('{name}')", method)
+        client.js("document.querySelector('[data-key=eq-preview]').click()")
+        client.wait(f"$id('mini-mode').textContent==='{name}' && !$id('audio').paused", method)
+        assert client.js("$id('listen-range').textContent===window.pinned")
+        client.click("mini-stop")
+    client.js("document.querySelector('[data-key=texture-pin]').click()")
+    client.click("clear-range")
     assert client.js(denoise_off)
     assert expected_summary in summary_text.replace(" \u00b7 ", " / ")
     assert client.js("""[...document.querySelectorAll('[data-key]')].find(x=>x.dataset.key==='eq:bass').value==='-1'""")
@@ -243,10 +260,10 @@ def run(client, samples, downloads, dev, quick):
     if dev:
         assert client.js("""!document.querySelector('[id^="row-local-eq-"] select[data-key$=":strength"]').disabled""")
     assert client.js("document.querySelector('[data-kind=local_spectral_correction].planned')!==null")
-    client.js("""document.querySelector('[data-key="spectral-denoise:on"]').click()""")
+    client.js("""document.querySelector('[data-key="dynamic-eq:on"]').click()""")
     assert not client.js(denoise_off)
-    assert client.js("""document.querySelector('[data-key="global:spectral-denoise"]').checked""")
-    client.js("""document.querySelector('[data-key="global:spectral-denoise"]').click()""")
+    assert client.js("""document.querySelector('[data-key="global:dynamic-eq"]').checked""")
+    client.js("""document.querySelector('[data-key="global:dynamic-eq"]').click()""")
     assert client.js(denoise_off)
     client.click("reset")
     client.wait("!$id('reset').disabled && document.querySelector('[id^=row-local-eq-] input[type=checkbox]').disabled",
@@ -275,10 +292,10 @@ def run(client, samples, downloads, dev, quick):
     formatted_text = client.js("$id('dialog-body').textContent")
     client.click("log-raw")
     before_log = client.js("$id('dialog-body').textContent")
-    for phrase in ["지속 잡음 완화 (experimental)", "3:56.696", "음색 변화 점수 9.32점 (10점 만점)", "지속 잡음 완화 기준 충족",
+    for phrase in ["1 dB 이상 감쇠 예상 시간", "3:56.696", "음색 변화 점수 9.32점 (10점 만점)", "대표 구간",
                    "저역 컷 청취 제안", "검토 후보 4개", "종합 판정: 제한적 개선 가능"]:
         assert phrase in before_log and phrase in formatted_text, phrase
-    for phrase in ["spectral_drop", "limited_improvement", "LOCAL_HIGH_FREQUENCY_RESIDUAL", "지속 고역 잔차"]:
+    for phrase in ["고역 잡음성 성분 완화 (experimental)", "spectral_drop", "limited_improvement", "LOCAL_HIGH_FREQUENCY_RESIDUAL", "지속 고역 잔차"]:
         assert phrase not in before_log and phrase not in formatted_text, phrase
     client.click("copy-log")
     client.wait("$id('copy-status').textContent.length>0", "report copy")
@@ -413,7 +430,7 @@ def run(client, samples, downloads, dev, quick):
         # Call the public engine directly with the exact UI options and compare WAV bytes and report data.
         direct = client.js("""(async()=>{
           const e=await import('/src/index.js'), audio=await e.decodeWav(testFile);
-          const r=await e.runMastering(audio,{analysisOptions:{includeTransitions:true},
+          const r=await e.runMastering(audio,{analysisOptions:{includeTransitions:true,spectral:false},
             policyOptions:{sourceType:'suno_original',truePeakCeilingDbtp:-1,allowLimiting:false,
               eqGains:{},stereoWidthScale:1,repairRanges:{}},selections:[{id:'normalize',strength:'weak'}],
             outputOptions:{bitDepth:24}});

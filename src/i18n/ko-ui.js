@@ -5,6 +5,7 @@ export const ui = {
   noProposal: "현재 설정에서 엔진이 제안한 보정이 없어.",
   ratio: "에너지 비율",
   operationLabels: {
+    dynamic_eq: "적용(고역 질감 완화)",
     local_spectral_correction: "국소 음색 보정 적용",
     normalize: "적용(최종 게인으로 조정)",
   },
@@ -102,6 +103,9 @@ export const ui = {
   levelDelta: "레벨 Δ",
   toneDelta: "음색 Δ",
   localVerification: "국소 변화 검증 상세",
+  prepareEq: "고역 질감 비교 준비",
+  eqOriginal: "원본 듣기",
+  eqPreview: "고역 질감 완화만 듣기",
   prepareDiff: "차분 준비",
   cancelling: "취소 중",
   cancelled: "작업 취소",

@@ -1,3 +1,4 @@
+import { analyzeDynamicEq } from "./deq.js";
 import { analyzeGlobal } from "./global.js";
 import { analyzeDiscontinuity } from "./discontinuity.js";
 import { analyzeNoise } from "./noise.js";
@@ -11,9 +12,10 @@ export async function analyze(audio, options = {}) {
   const noise = options.noise !== false ? await analyzeNoise(audio, options) : {
     clicks: [], bursts: [], spectral: { status: "unavailable", reason: "disabled" },
   };
+  if (options.noise !== false) noise.dynamicEq = await analyzeDynamicEq(audio, options);
   const leveler = await analyzeLeveler(audio, options);
   const result = { schemaVersion: SCHEMA_VERSION, engineVersion: ENGINE_VERSION, algorithmVersion: ALGORITHM_VERSION,
-    ...global, settings: { ...global.settings, noise: options.noise !== false,
+    ...global, settings: { ...global.settings, noise: options.noise !== false, spectral: options.spectral !== false,
       includeTransitions: options.includeTransitions === true, sensitivity: options.sensitivity ?? 1 },
     discontinuities, noise, leveler };
   return { ...result, findings: makeFindings(result) };

@@ -82,8 +82,24 @@ export async function proposeMastering(audio, analysis, assessment = null, optio
       repairability: "repairable", reasonCodes: ["ISOLATED_IMPULSE"], limitations: ["MUSICAL_TRANSIENT"] });
   for (const event of analysis.noise.bursts) add(event.id, "microburst", event.range, { regions: event.regions },
     { findingIds: [event.id], reasonCodes: ["LOCAL_HIGH_FREQUENCY_RESIDUAL"], limitations: ["MUSICAL_TRANSIENT"] });
-  if (analysis.findings.some(f => f.type === "spectral_noise")) add("spectral-denoise", "spectral_denoise", all, {},
-    { scope: "global", selectedByDefault: false, requiresReview: true, findingIds: ["spectral_noise"], reasonCodes: ["PERSISTENT_RESIDUAL"], limitations: ["TEXTURE_LOSS"] });
+  const manualOperations = [];
+  const method = options.textureMethod ?? "dynamic";
+  if (!["dynamic", "wiener", "subtract", "static"].includes(method)) {
+    throw new RangeError("Unknown high-frequency processing method");
+  }
+  if (analysis.noise.dynamicEq?.methods?.[method]?.range) {
+    const eq = proposalItem("dynamic-eq", "dynamic_eq", all, { method }, {
+      scope: "global", allowedStrengths: ["weak"], limitations: ["TEXTURE_LOSS"],
+    });
+    manualOperations.push({ ...eq, recommended: false, manualOnly: true });
+  }
+  if (options.compareDenoise === true && analysis.noise.spectral.status === "measured") {
+    const manual = proposalItem("spectral-denoise", "spectral_denoise", all, {}, {
+      scope: "global", allowedStrengths: STRENGTHS,
+      limitations: ["TEXTURE_LOSS"],
+    });
+    manualOperations.push({ ...manual, recommended: false, manualOnly: true });
+  }
 
   for (const event of analysis.discontinuities.filter(x => x.anomalyLevel === "high")) {
     const range = options.repairRanges?.[event.id] ?? event.affectedRange;
@@ -190,7 +206,7 @@ export async function proposeMastering(audio, analysis, assessment = null, optio
   }
   return { schemaVersion: SCHEMA_VERSION, policyVersion: POLICY_VERSION, source: analysis.info,
     limiterStatus: policy.allowLimiting ? limiterStatus : "disabled",
-    analysisSettings: analysis.settings, assessmentStatus: assessment.status, policy, operations: result,
+    analysisSettings: analysis.settings, assessmentStatus: assessment.status, policy, operations: result, manualOperations,
     levelerCurve: result.some(op => op.type === "leveler") ?
       { curves: analysis.leveler.curves, hopSec: analysis.leveler.hopSec } : null };
 }

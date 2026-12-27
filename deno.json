@@ -1,0 +1,7 @@
+{
+  "nodeModulesDir": "none",
+  "tasks": {
+    "analyze": "deno run --allow-read --allow-write --deny-env tools/cli.js analyze",
+    "master": "deno run --allow-read --allow-write --deny-env tools/cli.js master"
+  }
+}

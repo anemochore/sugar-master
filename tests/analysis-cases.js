@@ -1,15 +1,32 @@
+import { analyzeDynamicEq, renderDynamicEq } from "../src/analyzers/deq.js";
 import { advice, ui } from "../src/i18n/index.js";
 import { noiseEvidence, sunoNoiseAdvice } from "../src/i18n/format.js";
-import { tone, ok } from "./fixtures.js";
+import { tone, ok, rejects } from "./fixtures.js";
 import { withChannels } from "../src/core/audio.js";
 import { analyze } from "../src/analyzers/index.js";
-import { analyzeNoise, screenClicks } from "../src/analyzers/noise.js";
+import { analyzeNoise, screenClicks, spectralPersistence } from "../src/analyzers/noise.js";
 import { proposeMastering } from "../src/mastering/advisor.js";
 import { validatePlan } from "../src/mastering/plan.js";
 import { applyMastering } from "../src/mastering/processor.js";
 import { assessFeasibility } from "../src/diagnostics/findings.js";
 
 export const analysisCases = {
+  spectralPersistenceRequiresTheSameBand() {
+    const band = (lowHz, db, flatness = .55) => ({
+      lowHz, highHz: lowHz + 4000, flatness, noiseFloor: 10 ** (db / 10) * 2048 ** 2 / (4 * 171),
+    });
+    const screen = (frames, estimationConfidence = .7) => spectralPersistence({
+      segments: frames.map(bands => ({ bands })), estimationConfidence, recommendedBypass: true,
+    }, 48000, 2048);
+    const stable = Array.from({ length: 8 }, (_, i) => [band(4000, i < 3 ? -64 : -60)]);
+    ok(screen(stable).candidate);
+    ok(!screen(stable, .69).sufficient && !screen(stable.slice(0, 5)).candidate);
+    ok(!screen(stable.map((_, i) => [band(4000, i < 3 ? -64 : -59)])).candidate);
+    ok(!screen(stable.map(() => [band(4000, -65)])).candidate);
+    ok(!screen(stable.map(() => [band(4000, -50, .54)])).candidate);
+    ok(!screen(stable.map((_, i) => [band(4000, i % 2 ? -50 : -80),
+      band(8000, i % 2 ? -80 : -50)])).candidate);
+  },
   async clickDeviationFloor() {
     const step = 1 / 32768;
     const samples = new Float32Array(48000);
@@ -64,6 +81,83 @@ export const analysisCases = {
     ok(analysis.noise.clicks.some(candidate => candidate.channel === 0 &&
       Math.abs(candidate.timeSec - .5) < .01), JSON.stringify(analysis.noise.clicks));
     ok(analysis.noise.spectral.status === "measured");
+    ok(!analysis.findings.some(f => f.type === "spectral_noise"));
+    const proposal = await proposeMastering(click, analysis);
+    const manual = proposal.manualOperations[0];
+    ok(manual.type === "dynamic_eq" && !manual.recommended && !manual.selectedByDefault);
+    ok(!proposal.operations.some(op => op.type === manual.type));
+    ok(!validatePlan(proposal, "defaults").operations.some(op => op.type === manual.type));
+    ok(validatePlan(proposal, [manual.id]).operations[0].type === manual.type);
+    ok(manual.allowedStrengths.join() === "weak");
+    const comparison = await proposeMastering(click, analysis, null, { compareDenoise: true });
+    ok(!proposal.manualOperations.some(op => op.type === "spectral_denoise"));
+    for (const strength of ["weak", "medium", "strong"]) {
+      const plan = validatePlan(comparison, [{ id: "spectral-denoise", strength }]);
+      ok(plan.operations.length === 1 && plan.operations[0].strength === strength);
+    }
+    ok(!comparison.operations.some(op => op.allowedStrengths.includes("strong")));
+  },
+  async dynamicEqTracksLocalRisesAndMatchesPreview() {
+    const quiet = await analyzeDynamicEq(tone({ amplitude: 0 }));
+    ok(!quiet.range && !quiet.listenRecommended && quiet.maximumReductionDb === 0);
+    ok((await analyzeDynamicEq(tone({ rate: 22050 }))).status === "unavailable");
+    const steady = await analyzeDynamicEq(tone({ frequency: 8000, seconds: 2 }));
+    ok(!steady.listenRecommended && steady.activePercent < 1);
+    const src = tone({ stereo: true, seconds: 8 });
+    for (let i = 48000; i < src.length; i++) {
+      if (i % 24000 < 9600) src.channels[0][i] += .3 * Math.sin(2 * Math.PI * 8000 * i / 48000);
+    }
+    const original = src.channels[0].slice();
+    const before = await analyze(src, { spectral: false });
+    ok(before.noise.spectral.reason === "disabled");
+    const eq = before.noise.dynamicEq;
+    ok(eq.listenRecommended && eq.activePercent >= 10 && eq.bestAverageDb >= 1);
+    ok(eq.maximumReductionDb <= 2.69 && eq.range.startSec > 0);
+    const proposal = await proposeMastering(src, before);
+    ok(!validatePlan(proposal, "defaults").operations.some(op => op.type === "dynamic_eq"));
+    const plan = validatePlan(proposal, ["dynamic-eq"]);
+    const { audio, appliedOperations } = await applyMastering(src, plan);
+    ok(appliedOperations[0].actualSettings.averageReductionDb === eq.averageReductionDb);
+    ok(original.every((v, i) => src.channels[0][i] === v));
+    ok(audio.channels[0].some((v, i) => Math.abs(v - original[i]) > .03));
+    const clip = await renderDynamicEq(src, eq.range);
+    const start = Math.round(eq.range.startSec * src.sampleRate);
+    ok(clip.length === 6 * src.sampleRate);
+    ok(clip.channels.every((ch, c) => ch.every((v, i) => v === audio.channels[c][start + i])));
+  },
+  async textureMethodsShareRangeButUseIndependentMasks() {
+    const src = tone({ rate: 44100, seconds: 2 });
+    let seed = 17;
+    const ch = src.channels[0];
+    for (let i = 0; i < ch.length; i++) {
+      seed = Math.imul(seed, 1664525) + 1013904223 >>> 0;
+      ch[i] += (seed / 2 ** 32 - .5) * (i % 7000 < 1400 ? .25 : .035);
+    }
+    const before = await analyze(src, { spectral: false });
+    const range = { startSec: .275, endSec: .87 };
+    const outputs = [];
+    for (const method of ["dynamic", "wiener", "subtract", "static"]) {
+      const proposal = await proposeMastering(src, before, null, { textureMethod: method });
+      const plan = validatePlan(proposal, ["dynamic-eq"]);
+      const { audio, appliedOperations } = await applyMastering(src, plan);
+      ok(appliedOperations[0].actualSettings.method === method);
+      const stats = before.noise.dynamicEq.methods[method];
+      ok(stats.maximumReductionDb <= 3 && stats.bandReductionDb > 0);
+      const clip = await renderDynamicEq(src, range, {}, method);
+      const start = Math.round(range.startSec * src.sampleRate);
+      ok(clip.channels[0].every((v, i) => v === audio.channels[0][start + i]));
+      ok(outputs.every(other => other.some((v, i) => Math.abs(v - clip.channels[0][i]) > 1e-6)));
+      outputs.push(clip.channels[0]);
+    }
+    await rejects(() => proposeMastering(src, before, null, { textureMethod: "bad" }), /Unknown/);
+  },
+  async predictableHighNoteIsNotABurst() {
+    const input = tone({ frequency: 410, seconds: 1.5, amplitude: .05 });
+    for (let i = 0; i < 480; i++) {
+      input.channels[0][24000 + i] += .5 * Math.sin(2 * Math.PI * 7400 * i / 48000) * Math.exp(-i / 160);
+    }
+    const result = await analyzeNoise(input);
+    ok(result.burstReview.detectedCount > 0 && !result.bursts.length);
   },
   async microburstReviewKeepsIsolatedNoiseAndRejectsPercussion() {
     const start = 24000;
@@ -79,6 +173,7 @@ export const analysisCases = {
     const reviewed = await analyzeNoise(noise);
     const [candidate] = reviewed.bursts;
     ok(reviewed.bursts.length === 1 && candidate.confidence < .95);
+    ok(candidate.regions[0].evidence.predictability < reviewed.burstReview.maximumPredictabilityExclusive);
     ok(candidate.channels.length === 1 && candidate.channels[0] === 0);
     ok(Math.abs(candidate.timeSec - .5) < .01);
 

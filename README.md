@@ -12,14 +12,21 @@ python tools/dev-server.py
 
 개발 화면은 `src/ui/index.html`, CSS, JavaScript 모듈을 직접 읽어. WAV를 열고 파일마다 음원 유형을 선택한 뒤 분석할 수 있어. 작업은 브라우저 Worker가 실행하고 파일은 기기 안에 머물러. 개발 화면의 모듈과 Worker는 HTTP로 제공해야 해.
 
-## CLI로 WAV 분석하기
+## CLI로 WAV, FLAC, 무손실 WavPack 분석하기
 
 ```sh
-deno run --allow-read --allow-write tools/cli.js analyze --source-type suno_original "*.wav"
-deno run --allow-read --allow-write tools/cli.js analyze -s mastered "track 1.wav" "track 2.wav"
+deno task analyze --source-type suno_original "*.wav"
+deno task analyze -s mastered "track 1.flac" "track 2.wv"
+deno task analyze -s mastered "album"
 ```
 
-`--source-type` 또는 `-s`로 지정한 음원 유형은 한 번에 입력한 모든 파일에 적용돼. 분석 결과는 터미널과 각 WAV 옆의 `.sugar-master.analysis.log` 파일에 기록해. 같은 이름이 있으면 확장자 앞에 `.2`, `.3` 순으로 번호를 붙여.
+저장소 루트에서 실행해. `deno task analyze`는 파일 읽기와 쓰기를 허용하고 환경 변수 접근을 차단해. 직접 실행할 때는 `deno run --allow-read --allow-write --deny-env tools/cli.js analyze` 뒤에 같은 인수를 붙이면 돼.
+
+폴더 경로만 지정하면 그 폴더 바로 아래의 WAV, FLAC, WV를 분석해. 하위 폴더는 건너뛰고, 여러 입력에 중복된 파일은 한 번만 분석해.
+
+FLAC과 무손실 WV는 처음 사용할 때 Deno가 형식별 디코더를 npm에서 받아 캐시해. 이후에는 오프라인에서도 실행할 수 있어. 원본을 메모리에서 디코딩하므로 별도의 WAV 파일이나 FFmpeg 설치가 필요 없어. 모노와 스테레오 PCM을 지원해. 손실 및 하이브리드 WV, WVC 보정 파일, DSD는 제외해.
+
+`--source-type` 또는 `-s`로 지정한 음원 유형은 한 번에 입력한 모든 파일에 적용돼. 분석 결과는 터미널과 각 음원 옆의 `.sugar-master.analysis.log` 파일에 기록해. 같은 이름이 있으면 확장자 앞에 `.2`, `.3` 순으로 번호를 붙여.
 
 | 값 | 음원 유형 | 기본 목표 음량 |
 |---|---|---|
@@ -27,9 +34,21 @@ deno run --allow-read --allow-write tools/cli.js analyze -s mastered "track 1.wa
 | `mastered` | 이미 리마스터한 곡 | 원본 유지 |
 | `unknown` (기본값) | 유형을 모르는 곡 | 원본 유지 |
 
+## CLI 마스터링
+
+```powershell
+deno task master -s suno_original "곡.wav"
+deno task master --denoise weak "곡.flac"
+deno task master --denoise all --out-dir "비교" "앨범"
+```
+
+기본 실행은 웹에서 처음 선택된 보정만 적용해. `--denoise`를 쓰면 다른 보정과 목표 음량 조정을 빼고 고역 잡음성 성분 완화만 비교해. 이 실험에서는 수동 완화에만 음원 유형과 관계없이 weak, medium, strong을 지정할 수 있어. all은 같은 원본에서 각각 처리하고 터미널에서 평균과 최대 감쇠량을 비교해. 이 수치는 처리 마스크의 감쇠량이야. 실제 잡음만 분리해서 측정한 값과 다를 수 있어.
+
+결과는 원본 옆이나 `--out-dir` 폴더에 24비트 PCM WAV와 결과 로그로 저장해. 비교용 파일에는 `.denoise-weak`처럼 강도가 붙어. 폴더와 패턴으로 마스터링할 때 기존 Sugar Master 출력 WAV는 건너뛰어. 적용된 보정이 없거나 검증에 실패하면 로그만 남겨. 원본과 기존 결과는 덮어쓰지 않아.
+
 ## 저장 파일명
 
-웹과 CLI에서 원본 `곡명.wav`의 이름을 아래와 같이 사용해. 웹 보고서는 LOG와 JSON을 지원하고 CLI는 원본 분석 LOG를 저장해.
+웹과 CLI에서 원본 `곡명.wav`의 이름을 아래와 같이 사용해. 웹 보고서는 LOG와 JSON을 지원하고 CLI는 분석 또는 마스터링 결과 LOG를 저장해.
 
 | 내용 | 파일명 |
 |---|---|
@@ -38,7 +57,18 @@ deno run --allow-read --allow-write tools/cli.js analyze -s mastered "track 1.wa
 | 출력 분석만 | `곡명.sugar-master.output.log` |
 | 마스터링한 WAV | `곡명.sugar-master.wav` |
 
-지속 잡음 완화 (experimental)는 기본으로 꺼져 있어. 고역의 심벌이나 잔향도 잡음으로 검출할 수 있으니 지속적인 잡음이 들릴 때만 선택해.
+4번 고역 질감 완화는 기본으로 꺼져 있고 종합 판정에 영향을 주지 않아. 보정 방식을 바꾸면서 같은 부분을 비교하려면 ‘현재 청취 구간 고정’을 체크해. 미리듣기에는 선택한 방식만 적용해. 마스터링할 때는 앞선 보정으로 입력이 바뀌면 계산을 다시 해.
+
+| 보정 방식 | textureMethod | 동작 |
+|---|---|---|
+| 다이내믹 EQ | dynamic | 앞뒤 1초보다 두드러진 고역을 최대 2.69 dB 줄여. |
+| 위너 필터 | wiener | 시간적으로 평활한 파워와 추정 잡음의 비율로 게인을 정해. |
+| 주파수별 차감 | subtract | 각 주파수의 입력 파워에서 추정 잡음을 빼. |
+| 일반 EQ | static | 전곡에 일정한 EQ 곡선을 적용해. |
+
+다이내믹 EQ의 1 dB 이상 감쇠 예상 시간이 곡의 10% 이상이고 가장 강한 연속 6초 평균이 1 dB 이상일 때 청취를 권장해. 일반 EQ는 같은 구간을 사용해. 위너 필터와 주파수별 차감은 3초 간격으로 6초 동안의 주파수별 파워 하위 20% 지점을 구하고 보간해. 최대 3 dB까지 감쇠하며 고역 에너지 감소가 가장 큰 6초를 뽑아. 네 방식 모두 다이내믹 EQ의 전곡 6–12 kHz 예상 에너지 감소량을 목표로 해. 실제 WAV의 감소량과 개별 구간 음량은 다를 수 있어.
+
+분석 결과는 `noise.dynamicEq.methods`에 있어. `proposeMastering`에 `textureMethod`를 전달하고 `dynamic-eq`를 명시적으로 선택해. CLI의 `--denoise`는 별도 비교용 기존 처리야.
 
 ## 화면과 로그 문구 수정
 
@@ -125,7 +155,7 @@ if (result.wav) {
 | 저역 의존도 | 합산 모노 STFT에서 120 Hz 미만 전력 비중. bh와 FFT와 홉이 달라 경계 bin에서 차이가 있어. |
 | 불연속 | 최신 Python 검사기의 0.4/0.8초 비교 및 MAD 후보 탐색과 별도로 바로 전후 0.5초의 스펙트럼 단차에 0–10점을 매겨. 5 이상을 높은 후보로 표시해. 편곡 의도나 소실된 악기를 판정하지 않아. |
 
-표준 근거는 [ITU-R BS.1770](https://www.itu.int/rec/R-REC-BS.1770)과 [EBU Tech 3342](https://tech.ebu.ch/publications/tech3342)야. 피치와 크로마는 `unavailable`로 반환해. 잡음 점수는 음악 성분에서 오탐이 생길 수 있어. Micro-burst는 EMS 점수에 더해 앞뒤 구간보다 빠른 파형 변화가 얼마나 두드러지는지 확인해. 타격음 보호를 켠 약한 보정이 가능한 채널만 검토 목록에 넣고, 전체 검출 개수는 보고서에 남겨. 점수는 잡음일 확률과 다르며 Micro-burst와 지속 잡음은 기본 미선택이야. 클릭은 높은 신뢰도의 짧은 후보에만 기본 선택을 표시해. 전체보다 긴 파일은 STFT 프레임 예산을 넘으면 명확한 오류를 반환해. 분석은 Worker에서 실행하는 편이 좋아.
+표준 근거는 [ITU-R BS.1770](https://www.itu.int/rec/R-REC-BS.1770)과 [EBU Tech 3342](https://tech.ebu.ch/publications/tech3342)야. 피치와 크로마는 `unavailable`로 반환해. 잡음 점수는 음악 성분에서 오탐이 생길 수 있어. Micro-burst는 EMS 점수에 더해 앞뒤 구간보다 빠른 파형 변화가 얼마나 두드러지는지 확인해. 타격음 보호를 켠 약한 보정이 가능한 채널만 검토 목록에 넣고, 전체 검출 개수는 보고서에 남겨. 점수는 잡음일 확률과 다르며 Micro-burst와 고역 질감 완화는 기본 미선택이야. 클릭은 높은 신뢰도의 짧은 후보에만 기본 선택을 표시해. 전체보다 긴 파일은 STFT 프레임 예산을 넘으면 명확한 오류를 반환해. 분석은 Worker에서 실행하는 편이 좋아.
 
 ## 개발 검증
 

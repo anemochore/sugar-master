@@ -1,3 +1,4 @@
+import { renderDynamicEq } from "../analyzers/deq.js";
 import { screenClicks } from "../analyzers/noise.js";
 import { makeFindings } from "../diagnostics/findings.js";
 import { hasToneChange } from "../analyzers/discontinuity.js";
@@ -10,6 +11,7 @@ import {
   createComparisonAudio,
   decodeWav,
   encodeWav,
+  extractSegment,
   proposeMastering,
   validatePlan,
   verifyMasterExport,
@@ -108,7 +110,7 @@ globalThis.addEventListener(
           };
         }
       } else if (type === "analyze") {
-        before = await analyze(input, { ...ctx, includeTransitions: true });
+        before = await analyze(input, { ...ctx, includeTransitions: true, spectral: false });
         result = { before, ...await makeProposal(payload.policy) };
       } else if (type === "propose") {
         result = await makeProposal(payload.policy);
@@ -125,6 +127,14 @@ globalThis.addEventListener(
       } else if (type === "reencode") {
         if (!lastGood) throw new Error(ui.noRender);
         result = await exportResult(lastGood, payload.outputOptions, ctx);
+      } else if (type === "previewEq") {
+        const { method, range } = payload;
+        const corrected = await renderDynamicEq(input, range, ctx, method);
+        result = {
+          range,
+          dry: encodeWav(extractSegment(input, range), { bitDepth: 32 }).blob,
+          wet: encodeWav(corrected, { bitDepth: 32 }).blob,
+        };
       } else if (type === "difference") {
         if (!lastGood) throw new Error(ui.noComparison);
         const compare = createComparisonAudio(

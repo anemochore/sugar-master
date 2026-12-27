@@ -54,10 +54,6 @@ export function makeFindings(analysis) {
     severity: "minor", confidence: "review", repairability: "partial", range: burst.range, sourceId: burst.id,
     reasons: ["LOCAL_HIGH_FREQUENCY_RESIDUAL"], message: advice.microburst,
   }));
-  if (noise.spectral.status === "measured" && !noise.spectral.recommendedBypass) results.push(finding(null, "spectral_noise", {
-    severity: "minor", confidence: "review", repairability: "partial", range: all,
-    reasons: ["PERSISTENT_FLAT_RESIDUAL"], message: advice.spectral_noise,
-  }));
   for (const p of leveler.segments.medium) {
     if (!levelerCandidateEvidence(leveler, p, discontinuities)) continue;
     results.push(finding(p.id, "level_variation", {

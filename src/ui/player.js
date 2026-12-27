@@ -1,4 +1,4 @@
-import { ui } from "../i18n/index.js";
+import { ui, textureMethods } from "../i18n/index.js";
 import { $, interval, time } from "./dom.js";
 
 export function setupPlayer(requestDifference, notify) {
@@ -6,7 +6,7 @@ export function setupPlayer(requestDifference, notify) {
     seek = $("seek"),
     match = $("match"),
     loop = $("loop");
-  let files = {},
+  let eqRange, eqMethod, files = {},
     gains = {},
     duration = 0,
     mode = "a",
@@ -18,6 +18,8 @@ export function setupPlayer(requestDifference, notify) {
     busy = false,
     pendingTime = 0,
     resumeOnLoad = false;
+  const inPreview = () => mode === "dry" || mode === "wet";
+  const excerpt = () => mode === "diff" || inPreview();
   const selection = () => range;
   const mini = $("mini-player");
   const full = $("listen");
@@ -58,7 +60,7 @@ export function setupPlayer(requestDifference, notify) {
   }
   function volume() {
     const level = +$("volume").value;
-    const db = mode === "a" ? gains.gainA : gains.gainB;
+    const db = inPreview() ? 0 : mode === "a" ? gains.gainA : gains.gainB;
     audio.volume = mode === "diff"
       ? Math.min(.35, level)
       : level * (match.checked && Number.isFinite(db) ? 10 ** (db / 20) : 1);
@@ -76,16 +78,18 @@ export function setupPlayer(requestDifference, notify) {
     loop.disabled = !range;
     playLabels();
     updateMini();
-    match.disabled = !files.b || !gains.loudnessMatched || busy;
+    match.disabled = inPreview() || !files.b || !gains.loudnessMatched || busy;
     $("diff-hint").hidden = mode !== "diff";
     $("play-info").textContent = {
+      dry: ui.eqOriginal,
+      wet: textureMethods[eqMethod],
       a: ui.originalA,
       b: ui.masterB,
       diff: match.checked && gains.loudnessMatched
         ? ui.matchedDiff
         : ui.rawDiff,
     }[mode] +
-      (files.b && !gains.loudnessMatched ? ui.noMatch : "");
+      (!inPreview() && files.b && !gains.loudnessMatched ? ui.noMatch : "");
     $("mini-mode").textContent = $("play-info").textContent;
     $("listen-range").textContent = range ? ui.listenRange(interval(range)) : "";
     $("clear-range").hidden = !range;
@@ -105,7 +109,7 @@ export function setupPlayer(requestDifference, notify) {
   }
   async function select(key, position = now(), resume = !audio.paused, nextRange = range) {
     const id = ++generation;
-    let start = 0;
+    let start = key === "dry" || key === "wet" ? nextRange.startSec : 0;
     if (key === "diff") {
       const matched = match.checked && gains.loudnessMatched;
       const cacheKey = JSON.stringify([nextRange, matched]);
@@ -147,8 +151,8 @@ export function setupPlayer(requestDifference, notify) {
   }
   audio.addEventListener("loadedmetadata", () => {
     switching = false;
-    seek.min = mode === "diff" && range ? range.startSec : 0;
-    seek.max = mode === "diff" && range ? range.endSec : duration;
+    seek.min = excerpt() && range ? range.startSec : 0;
+    seek.max = excerpt() && range ? range.endSec : duration;
     at(pendingTime);
     if (resumeOnLoad) play();
   });
@@ -186,7 +190,7 @@ export function setupPlayer(requestDifference, notify) {
     else play();
   }
   $("play").onclick = $("mini-play").onclick = () => {
-    if (range) select(mode, 0, true, null);
+    if (range) select(inPreview() ? "a" : mode, 0, true, null);
     else togglePlayback();
   };
   $("play-range").onclick = $("mini-play-range").onclick = togglePlayback;
@@ -200,7 +204,7 @@ export function setupPlayer(requestDifference, notify) {
   seek.oninput = () => {
     const position = +seek.value;
     if (
-      mode !== "diff" && range &&
+      !excerpt() && range &&
       (position < range.startSec || position >= range.endSec)
     ) {
       range = null;
@@ -215,7 +219,7 @@ export function setupPlayer(requestDifference, notify) {
   };
   $("clear-range").onclick = () => {
     range = null;
-    if (mode === "diff") select("a");
+    if (excerpt()) select("a");
     buttons();
   };
   return {
@@ -243,7 +247,7 @@ export function setupPlayer(requestDifference, notify) {
       ++generation;
       const position = now(),
         resume = !audio.paused,
-        side = mode === "diff" ? "b" : mode;
+        side = excerpt() ? "b" : mode;
       release("b");
       release("diff");
       diffKey = "";
@@ -252,12 +256,29 @@ export function setupPlayer(requestDifference, notify) {
       if (mode !== "a") select(side, position, resume);
       buttons();
     },
+    async previewEq(corrected, method, range, prepare) {
+      const key = corrected ? "wet" : "dry";
+      if (!files[key] || method !== eqMethod || range.startSec !== eqRange.startSec || range.endSec !== eqRange.endSec) {
+        const id = ++generation;
+        audio.pause();
+        const result = await prepare();
+        if (!result || id !== generation) return;
+        release("dry");
+        release("wet");
+        eqMethod = method;
+        files.dry = URL.createObjectURL(result.dry);
+        files.wet = URL.createObjectURL(result.wet);
+        eqRange = result.range;
+      }
+      const portion = eqRange;
+      select(key, portion.startSec, true, portion);
+    },
     updateBusy(flag) {
       busy = flag;
       buttons();
     },
     seek(position) {
-      if (mode === "diff") select("a", position);
+      if (excerpt()) select("a", position, !audio.paused, null);
       else {
         if (range && (position < range.startSec || position >= range.endSec)) {
           range = null;
@@ -268,7 +289,7 @@ export function setupPlayer(requestDifference, notify) {
     },
     listen(portion) {
       range = portion;
-      select(mode === "diff" ? "a" : mode, range.startSec, true);
+      select(excerpt() ? "a" : mode, range.startSec, true);
       buttons();
     },
     sync: show,

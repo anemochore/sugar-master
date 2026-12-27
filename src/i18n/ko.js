@@ -1,7 +1,8 @@
 export const types = {
   declick: "클릭음 제거",
   microburst: "마이크로 버스트",
-  spectral_denoise: "지속 잡음 완화 (experimental)",
+  dynamic_eq: "고역 질감 완화",
+  spectral_denoise: "고역 잡음성 성분 완화 (experimental)",
   equalizer: "밴드 EQ",
   residual_eq: "잔차 EQ",
   subsonic: "초저역 필터",
@@ -71,7 +72,7 @@ export const sectionTitles = {
   frequency: "주파수 밸런스",
   noise: "순간 잡음 검사(" + [clickNoise, types.microburst].join(", ") + ")",
   leveler: "국소 레벨 변동",
-  persistent: "지속 잡음",
+  persistent: types.dynamic_eq,
   "local-tone": "국소 음색 변화",
   subsonic: "서브소닉",
   dynamics: "다이내믹",
@@ -82,7 +83,6 @@ export const sectionTitles = {
 export const noiseFindingLabels = {
   impulse: [clickNoise, "구간"],
   microburst: [types.microburst, "구간"],
-  spectral_noise: ["지속 잡음", "건"],
 };
 export const findingSeverity = {
   minor: "청취 확인",
@@ -100,7 +100,8 @@ export const stageNames = {
   stereo: "스테레오 측정",
   clicks: "클릭음 검사",
   microbursts: "마이크로 버스트 검사",
-  spectralNoise: "지속 잡음 검사",
+  dynamicEq: "고역 질감 분석 및 처리",
+  spectralNoise: "고역 잡음성 성분 검사",
   gainCurve: "레벨러 적용",
   denoiseAnalysis: "잡음 프로필 검사",
   denoiseRender: "잡음 완화",
@@ -129,22 +130,42 @@ export const sources = {
 
 export const usage = [
   "사용법",
-  '  deno run --allow-read --allow-write tools/cli.js analyze [--source-type <유형>] <파일.wav 또는 "*.wav"> [...]',
+  '  deno task analyze [--source-type <유형>] <파일, 폴더 또는 패턴> [...]',
+  '  deno task master [-s <유형>] [--denoise weak|medium|strong|all] [--out-dir <폴더>] <입력> [...]',
+  "  master는 엔진의 기본 선택만 적용해. --denoise를 지정하면 고역 잡음성 성분 완화만 적용해.",
+  "  all은 원본에서 약, 중, 강을 각각 비교해. 원본과 기존 결과를 덮어쓰지 않아.",
   "  -s, --source-type <유형>  모든 입력 파일에 적용해. 기본값은 unknown이야.",
   ...Object.entries(sources).map(([value, label]) =>
     "    " + value.padEnd(16) + label
   ),
-  "파일명에 *와 ?를 쓸 수 있어. 지정한 폴더의 WAV만 분석해.",
+  "WAV, FLAC, 무손실 WV를 지원해. 폴더를 지정하면 바로 아래 파일만 분석해. 파일명에 *와 ?를 쓸 수 있어.",
 ].join("\n");
 
 export const cli = {
+  invalidDenoise: "--denoise에는 weak, medium, strong, all 중 하나만 지정해.",
+  invalidDirectory: "--out-dir 뒤에 저장 폴더를 한 번만 지정해.",
+  masterMode: (s) => s ? "고역 잡음성 성분 완화만 적용 (experimental) / " + strengths[s] : "기본 선택으로 마스터링",
+  noDefaults: "기본 선택된 보정이 없어. WAV는 저장하지 않았어.",
+  unavailable: "이 음원은 고역 잡음성 성분 완화를 지원하지 않아. WAV는 저장하지 않았어.",
+  bypassed: "적용된 보정이 없어. WAV는 저장하지 않았어.",
+  verificationFailed: "처리 또는 검증에 실패해서 WAV를 저장하지 않았어.",
+  wavSaved: (path) => "WAV 저장 " + path,
+  comparison: (path) => "고역 완화 강도별 비교 / " + path,
+  reduction: (s, settings) => strengths[s] + " / 처리 마스크 평균 감쇠 " +
+    settings.averageReductionDb.toFixed(3) + " dB / 최대 " + settings.maximumReductionDb.toFixed(3) +
+    " dB / 활성 프레임 " + settings.activeFramePercent.toFixed(1) + "%",
   missingSource: "--source-type 뒤에 음원 유형을 지정해.",
   duplicateSource: "한 번에 음원 유형을 하나만 지정해.",
   invalidSource: (value) => "지원하지 않는 음원 유형이야. 입력값은 " + value,
   invalidOption: (value) => "지원하지 않는 옵션이야. 입력값은 " + value,
-  missingInput: "분석할 WAV 파일이나 파일 패턴을 지정해.",
+  missingInput: "분석할 파일, 폴더 또는 파일 패턴을 지정해.",
   invalidPattern: "와일드카드는 파일명에서 쓸 수 있어.",
-  noMatch: "해당하는 WAV 파일이 없어.",
+  noMatch: "해당하는 WAV, FLAC, WV 파일이 없어.",
+  unsupportedAudio: "WAV, FLAC, 무손실 WavPack(.wv) 파일을 지정해.",
+  invalidAudio: "음원 데이터가 손상됐거나 끝까지 읽을 수 없어.",
+  channels: "모노 또는 스테레오 음원만 지원해.",
+  hybrid: "손실 또는 하이브리드 WavPack은 지원하지 않아. 단독 무손실 WV 파일을 지정해.",
+  dsd: "DSD WavPack은 지원하지 않아. PCM으로 저장한 무손실 WV 파일을 지정해.",
   analyzing: (path) => "분석 중 " + path,
   input: (path, sourceType) =>
     "입력 파일: " + path + "\n음원 유형: " + sourceType + " / " +
@@ -152,7 +173,7 @@ export const cli = {
   saved: (path) => "로그 저장 " + path,
 };
 export const advice = {
-  sunoRemaster: "Suno에서 리마스터한 뒤 마이크로 버스트 검토 후보가 줄어들 수 있어. 세 곡의 리마스터 12개 중 11개에서 후보가 줄었고, 나머지 1개에서는 기존 후보가 남고 새 후보도 잡혔어. 같은 프로필에서도 결과가 달라질 수 있으니 원곡과 같은 구간을 비교해 들어 봐. 클릭음에 대한 효과는 아직 확인하지 못했어.",
+  sunoRemaster: "Suno에서 리마스터한 뒤 마이크로 버스트 검토 후보가 줄어들 수 있어. 새 후보가 생길 수도 있어. 고역을 살리고 싶다면 Clarity를 먼저 추천해. 두 곡에서 Natural과 비교했을 때 Clarity가 고역을 더 많이 보존했어. 같은 프로필에서도 결과가 달라질 수 있으니 원곡과 같은 구간을 비교해 들어 봐. 클릭음에 대한 효과는 아직 확인하지 못했어.",
   printed_clipping:
     "풀스케일에 붙어 평평해진 구간이 검출됐어. 게인을 낮춰도 이미 잘린 파형은 복원되지 않아.",
   near_full_scale:
@@ -162,8 +183,6 @@ export const advice = {
   impulse: "짧게 튀는 파형이 있어. 딱 하는 잡음인지 악기 타격음인지 들어 봐.",
   microburst:
     "앞뒤보다 고역이 잠깐 튀는 구간이야. 잡음인지 심벌이나 발음 소리인지 들어 봐.",
-  spectral_noise:
-    "지속 잡음 완화는 기본으로 꺼져 있는 실험 기능이야. ‘쉬’ 하는 소리가 계속 들릴 때만 지속 잡음 완화를 시도해 봐. 심벌 소리나 잔향도 약해질 수 있으니 원본과 비교해 봐.",
   level_variation:
     "앞뒤 구간에 비해 음량이 잠깐 튀거나 꺼졌어. 의도적인 강약인지 들어 봐.",
   subsonic_energy:
@@ -179,25 +198,35 @@ export const bassReview = (gain, share, threshold) =>
 export const peakReview = (frequency, gain, difference, matching, total) =>
   "청취 제안 " + frequency + " / " + gain + " / 양옆보다 평균 " + difference +
   " 높음 (" + matching + " / " + total + "구간)";
+export const textureMethods = {
+  dynamic: "다이내믹 EQ", wiener: "위너 필터", subtract: "주파수별 차감", static: "일반 EQ",
+};
+export const dynamicEqText = {
+  band: value => "6–12 kHz 전곡 에너지 예상 감소량 " + value,
+  method: "보정 방식",
+  pin: "현재 청취 구간 고정",
+  listen: range => "비교 청취 구간 " + range,
+  description: {
+    dynamic: "앞뒤보다 고역이 두드러질 때만 줄여.",
+    wiener: "시간에 따라 부드럽게 추정한 신호와 잡음의 비율로 주파수별 감쇠량을 정해.",
+    subtract: "주파수마다 추정한 잡음 에너지를 빼. 잔향이 거칠게 들릴 수 있어.",
+    static: "곡 전체에 같은 EQ를 적용해. 밝기와 잔향도 함께 줄어들 수 있어.",
+  },
+  recommended: "청취 권장",
+  optional: "선택 사항",
+  unavailable: "고역 질감을 분석할 수 없어. 24 kHz 이상의 음원을 새로 분석해 봐.",
+  inactive: "고역이 두드러져 감쇠할 구간이 없어.",
+  guidance: "치찰음이나 고역이 거슬리면 비교해 봐. 심벌과 잔향도 부드러워질 수 있어.",
+  reduction: (mean, peak) => "예상 감쇠량 / 전곡 평균 " + mean + " / 최대 " + peak,
+  activity: (percent, seconds) => "1 dB 이상 감쇠 예상 시간 " + seconds + " (곡 전체의 " + percent + ")",
+  best: (range, mean) => "대표 구간 " + range + " / 평균 감쇠 " + mean,
+};
+
 export const noiseText = {
-  pass: "지속 잡음 완화 기준 충족",
-  bypass: "지속 잡음 완화 기준 미충족",
-  disabled: "잡음 검사를 실행하지 않았어.",
-  scores: (global, globalMin, peak, peakMin) =>
-    "잡음 점수: 곡 전체 " + global + " (기준 ≥ " + globalMin +
-    ") / 구간 최고 " + peak + " (기준 ≥ " + peakMin +
-    ") 중 하나를 충족해야 해.",
-  confidence: (value, min) =>
-    "잡음 추정 신뢰도 " + value + " (기준 ≥ " + min + ")",
-  segments: (active, total, minimum) =>
-    "잔류 성분 기준을 충족한 구간: " + active + " / " + total + "개 (필요 ≥ " +
-    minimum + "개)",
-  bands: (power, flatness, score) =>
-    "구간 내 대역 기준: 잔류 레벨 ≥ " + power + " / 스펙트럼 평탄도 ≥ " +
-    flatness + " / 대역 잡음 점수 ≥ " + score,
   channels: ["왼쪽 채널", "오른쪽 채널"],
   mono: "모노",
   confidenceLabel: (value) => "신뢰도 " + value,
+  predictable: (value) => "변화량 예측 비율 " + value,
   emsScore: (value) => "EMS 점수 " + value,
   rise: (value) => "앞뒤보다 빠른 성분 " + value,
 };
@@ -235,7 +264,7 @@ export const issues = {
 };
 export const skipped = {
   "sample-rate-below-spectral-minimum":
-    "샘플레이트가 낮아 지속 잡음을 측정할 수 없어.",
+    "샘플레이트가 낮아 고역 잡음성 성분을 측정할 수 없어.",
   NO_SAFE_EQ_RESPONSE: "보정할 수 있는 EQ 변화량 없음",
   CHANNEL_UNAVAILABLE: "해당 채널 없음",
   NO_SAFE_BURST_REPAIR: "안전하게 줄일 수 있는 구간 없음",
@@ -253,16 +282,15 @@ export const skipped = {
   "musical-transient-duration": "타격음 길이 보호",
   "musical-transient-energy": "타격음 에너지 보호",
   "no-residual-excess": "줄일 잡음이 부족함",
-  "insufficient-estimation-confidence": "잡음 추정 신뢰도 부족",
+  "insufficient-estimation-confidence": "잡음 바닥 추정 신뢰도 부족",
   "artifact-score-below-threshold": "잡음 점수가 기준 미만",
   "inadequate-broadband-residual-power": "잔류 성분 기준을 충족한 구간 부족",
-  "insufficient-audio-length": "파일이 너무 짧아 지속 잡음을 측정할 수 없어.",
+  "insufficient-audio-length": "파일이 너무 짧아 고역 잡음성 성분을 측정할 수 없어.",
   "no-valid-analysis-band": "이 음원에서 검사할 수 있는 주파수 대역이 없어.",
 };
 export const reasons = {
   ISOLATED_IMPULSE: "짧게 튀는 파형",
   LOCAL_HIGH_FREQUENCY_RESIDUAL: "앞뒤보다 고역이 잠깐 튀는 구간",
-  PERSISTENT_RESIDUAL: noiseText.pass,
   SPECTRAL_BALANCE_CHANGE: sectionTitles["local-tone"],
   EXPLICIT_RANGE: "선택한 보정 범위",
   RESIDUAL_ENERGY_AVAILABLE: "보정할 대역에 소리가 남아 있어.",

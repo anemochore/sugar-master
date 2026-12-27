@@ -1,3 +1,4 @@
+import { analyzeDynamicEq, renderDynamicEq } from "../analyzers/deq.js";
 import { assertFinite, checkpoint, cooperate, withChannels } from "../core/audio.js";
 import { clamp, gain } from "../core/math.js";
 import { loudness, truePeak } from "../core/meters.js";
@@ -49,7 +50,9 @@ export async function applyMastering(audio, plan, options = {}) {
   assertPlan(audio, plan);
   checkpoint(options, "processing", 0);
   if (!plan.operations.length) return { audio, appliedOperations: [] };
-  const channels = audio.channels.map(channel => channel.slice());
+  // The EQ renderer already creates its own output buffers.
+  let channels = plan.operations[0].type === "dynamic_eq"
+    ? audio.channels : audio.channels.map(channel => channel.slice());
   const operations = [];
   const limit = plan.operations.find(x => x.type === "limiter");
   for (const [i, op] of plan.operations.entries()) {
@@ -58,6 +61,20 @@ export async function applyMastering(audio, plan, options = {}) {
     switch (op.type) {
       case "declick": result = applyClick(audio, channels, op); break;
       case "microburst": result = applyBurst(audio, channels, op); break;
+      case "dynamic_eq": {
+        const input = operations.some(x => x.applied) ? withChannels(audio, channels) : audio;
+        const { method } = op.parameters;
+        const stats = (await analyzeDynamicEq(input, options)).methods[method];
+        if (!stats.range) {
+          if (channels === audio.channels) channels = audio.channels.map(channel => channel.slice());
+          result = { applied: false };
+          break;
+        }
+        channels = [...(await renderDynamicEq(input, op.range, options, method)).channels];
+        result = { applied: true, actualRange: op.range, method, averageReductionDb: stats.averageReductionDb,
+          maximumReductionDb: stats.maximumReductionDb, activePercent: stats.activePercent };
+        break;
+      }
       case "spectral_denoise": result = await applySpectral(audio, channels, op, options); break;
       case "equalizer": case "residual_eq": case "subsonic": case "local_spectral_correction":
         result = await applyFilters(audio, channels, op, options); break;

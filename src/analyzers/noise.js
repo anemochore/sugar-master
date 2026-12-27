@@ -1,5 +1,4 @@
 import {
-  ADAPTIVE_DENOISE_SPECTRAL_CALIBRATION,
   adaptiveDenoiseDefaultConfig,
   analyzeAdaptiveDenoiseImpulse,
   analyzeAdaptiveDenoiseMicroBurst,
@@ -11,6 +10,39 @@ import { checkpoint, timeRange } from "../core/audio.js";
 export const noiseDefaults = () => adaptiveDenoiseDefaultConfig();
 export const progressFor = (options, stage) => value => checkpoint(options, stage, value);
 
+const persistenceLimits = Object.freeze({
+  minimumSegments: 6, minimumConfidence: .70,
+  minimumFloorDbfs: -64, minimumFlatness: .55, maximumSpreadDb: 4,
+});
+
+// Calibration uses lower order statistics, not linear interpolation.
+const lowerQuantile = (sorted, q) => sorted[Math.floor((sorted.length - 1) * q)];
+function floorDbfs(band, rate, fftSize) {
+  const bins = Math.max(1, Math.round((band.highHz - band.lowHz) * fftSize / rate));
+  return 10 * Math.log10(Math.max(1e-16, 4 * (band.noiseFloor || 0) * bins / fftSize ** 2));
+}
+
+export function spectralPersistence(profile, rate, fftSize) {
+  const { segments = [], estimationConfidence } = profile;
+  const limits = persistenceLimits;
+  const sufficient = segments.length >= limits.minimumSegments &&
+    estimationConfidence >= limits.minimumConfidence;
+  const bands = (segments[0]?.bands ?? []).map(({ lowHz, highHz }, index) => {
+    const samples = segments.map(s => s.bands[index]);
+    const floors = samples.map(b => floorDbfs(b, rate, fftSize)).sort((a, b) => a - b);
+    const flatness = samples.map(b => b.flatness).sort((a, b) => a - b);
+    const floorP10Dbfs = lowerQuantile(floors, .10);
+    const flatnessP25 = lowerQuantile(flatness, .25);
+    const spreadDb = lowerQuantile(floors, .50) - floorP10Dbfs;
+    const candidate = sufficient && floorP10Dbfs >= limits.minimumFloorDbfs &&
+      flatnessP25 >= limits.minimumFlatness && spreadDb <= limits.maximumSpreadDb;
+    return { lowHz, highHz, floorP10Dbfs, flatnessP25, spreadDb, candidate };
+  });
+  return { limits, totalSegments: segments.length, sufficient, bands,
+    candidate: bands.some(b => b.candidate) };
+}
+
+// Keep the original rendering safeguards independent of the listening screen.
 const minimumResidualPowerDbfs = -68;
 const minimumResidualFlatness = .12;
 const minimumResidualBandScore = .2;
@@ -62,6 +94,23 @@ function localPower(samples, start, end) {
   return { difference: difference / length, signal: signal / length };
 }
 
+// Fraction of first-difference energy explained by a two-tap linear predictor.
+const BURST_PREDICTION_LIMIT = .65;
+function burstPredictability(samples, start, end) {
+  let energy = 0, lag1 = 0, lag2 = 0, last = 0, previous = 0;
+  for (let i = start; i < end; i++) {
+    const value = samples[i] - samples[i - 1];
+    energy += value * value;
+    lag1 += value * last;
+    lag2 += value * previous;
+    previous = last;
+    last = value;
+  }
+  if (!energy) return 1;
+  const r1 = lag1 / energy, r2 = lag2 / energy;
+  return Math.min(1, r1 ** 2 + (r2 - r1 ** 2) ** 2 / Math.max(POWER_FLOOR, 1 - r1 ** 2));
+}
+
 function localBurstEvidence(samples, region, sampleRate) {
   const span = Math.round(sampleRate * .012);
   const guard = Math.round(sampleRate * .002);
@@ -92,6 +141,8 @@ function reviewBursts(audio, candidates) {
       const sufficient = region.score >= HIGH_BURST_SCORE && rise >= 6 && share >= 4;
       const pronounced = rise >= 12 && share >= 6;
       if (!sufficient && !pronounced) return [];
+      evidence.predictability = burstPredictability(samples, region.start, region.end);
+      if (evidence.predictability >= BURST_PREDICTION_LIMIT) return [];
       const preview = denoiseMicroBurstProposal(samples, region, audio.sampleRate, settings);
       return preview.accepted ? [{ ...region, evidence }] : [];
     });
@@ -132,9 +183,9 @@ export async function analyzeNoise(audio, options = {}) {
     audio, defaults.microBurstRepair, progressFor(options, "microbursts"),
   );
   const spectralSettings = { ...defaults.spectralDenoise, enabled: true };
-  const spectral = screenSpectralProfile(await analyzeAdaptiveDenoiseSpectral(
+  const spectral = options.spectral === false ? null : await analyzeAdaptiveDenoiseSpectral(
     audio, spectralSettings, progressFor(options, "spectralNoise"),
-  ), audio.sampleRate, spectralSettings.fftSize);
+  );
   const clicks = impulse.displayEvents.map((event, i) => ({
     id: "click-" + (i + 1), timeSec: event.timeSec,
     range: timeRange(audio, event.repairStartSample, event.repairEndSample + 1),
@@ -147,22 +198,18 @@ export async function analyzeNoise(audio, options = {}) {
   return {
     clicks: screenClicks(audio, clicks), bursts,
     burstReview: {
-      minimumScore: MINIMUM_BURST_SCORE,
+      minimumScore: MINIMUM_BURST_SCORE, maximumPredictabilityExclusive: BURST_PREDICTION_LIMIT,
       detectedCount: microBurst.repairCandidates.length,
       reviewCount: bursts.length,
     },
     clicksLimited: impulse.candidateLimitReached, burstsLimited: microBurst.limitReached,
-    spectral: { status: spectral.mode === "bypass" && !spectral.segmentCount ? "unavailable" : "measured",
-      mode: spectral.mode, recommendedBypass: spectral.recommendedBypass, bypassReason: spectral.bypassReason,
+    spectral: !spectral ? { status: "unavailable", reason: "disabled" } : {
+      status: spectral.mode === "bypass" && !spectral.segmentCount ? "unavailable" : "measured",
+      mode: spectral.mode, bypassReason: spectral.mode === "bypass" ? spectral.bypassReason : null,
       globalScore: spectral.globalScore, maxSegmentScore: spectral.maxSegmentScore,
       eligibleFramePercent: spectral.eligibleFramePercent, primaryBands: spectral.primaryBands,
       estimationConfidence: spectral.estimationConfidence, riskCurve: spectral.riskCurve,
-      thresholds: {
-        globalScore: spectralSettings.globalBypassThreshold,
-        segmentScore: spectralSettings.segmentBypassThreshold,
-        estimationConfidence: ADAPTIVE_DENOISE_SPECTRAL_CALIBRATION.minimumEligibleRatio,
-      },
-      residualScreen: spectral.residualScreen ?? null,
+      persistence: spectralPersistence(spectral, audio.sampleRate, spectralSettings.fftSize),
       segments: spectral.segments?.map(({ startSec, endSec, score, recommendedBypass, primaryBands }) =>
         ({ startSec, endSec, score, recommendedBypass, primaryBands })) ?? [],
       risk: "MUSICAL_HIGH_FREQUENCY_TEXTURE" },

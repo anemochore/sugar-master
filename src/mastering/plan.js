@@ -1,8 +1,12 @@
 import { SCHEMA_VERSION } from "../version.js";
 import { audioFingerprint } from "../core/audio.js";
 
+export function availableOperations(proposal) {
+  return proposal ? [...proposal.operations, ...(proposal.manualOperations ?? [])] : [];
+}
+
 export const ORDER = [
-  "declick", "microburst", "spectral_denoise", "equalizer", "residual_eq", "subsonic",
+  "declick", "microburst", "spectral_denoise", "dynamic_eq", "equalizer", "residual_eq", "subsonic",
   "local_spectral_correction", "leveler", "compressor", "bass_mono", "stereo_width", "normalize", "limiter",
 ];
 const STRENGTHS = ["weak", "medium", "strong"];
@@ -41,7 +45,7 @@ export function validatePlan(proposal, selections = []) {
       !(proposal.source?.durationSec > 0)) throw new TypeError("Invalid mastering proposal");
   if (selections === "defaults") selections = proposal.operations.filter(x => x.selectedByDefault).map(x => x.id);
   if (!Array.isArray(selections)) throw new TypeError("Selections must be an explicit list or 'defaults'");
-  const proposed = new Map(proposal.operations.map(op => [op.id, op])), used = new Set();
+  const proposed = new Map(availableOperations(proposal).map(op => [op.id, op])), used = new Set();
   const operations = selections.map(entry => {
     const request = typeof entry === "string" ? { id: entry } : entry;
     const op = proposed.get(request?.id);

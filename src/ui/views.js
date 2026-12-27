@@ -1,3 +1,4 @@
+import { availableOperations } from "../mastering/plan.js";
 import { TONE_REVIEW_SCORE } from "../analyzers/discontinuity.js";
 import {
   appliedRow,
@@ -16,6 +17,8 @@ import {
   reasons,
   sectionHelp,
   sectionTitles,
+  dynamicEqText,
+  textureMethods,
   text,
   ui,
 } from "../i18n/index.js";
@@ -30,7 +33,7 @@ import {
   noiseEvidence,
   peakReviewMessage,
   changeScores,
-  spectralNoiseEvidence,
+  dynamicEqEvidence,
   sunoNoiseAdvice,
   subsonicReference,
   suggestedRange,
@@ -77,7 +80,6 @@ const findingSections = {
   persistent_band_peak: "frequency",
   impulse: "noise",
   microburst: "noise",
-  spectral_noise: "persistent",
   subsonic_energy: "subsonic",
   level_variation: "leveler",
   spectral_discontinuity: "local-tone",
@@ -202,8 +204,7 @@ function operation(state, api, op, extras, candidateLabel) {
   if (!op) return noProposal();
   const value = current(state, op);
   const hasRangeSetup = op.type === "local_spectral_correction";
-  const strengthRequiresSelection = op.type === "spectral_denoise" ||
-    hasRangeSetup;
+  const strengthRequiresSelection = hasRangeSetup;
   const adjustableStrength = hasAdjustableStrength(op.type);
   const range = op.type === "leveler"
     ? op.parameters.ranges[value.strength]
@@ -268,10 +269,10 @@ function operation(state, api, op, extras, candidateLabel) {
       op.scope === "local" && range
         ? button(ui.listen, () => api.listen(range, op.id), { class: "text-button" })
         : null,
-      adjustableStrength
+      adjustableStrength && !op.manualOnly
         ? note(text.recommended + " " + strengths[op.recommendedStrength])
         : null,
-      op.requiresReview ? chip(text.listen, "review") : null,
+      op.requiresReview && (!op.manualOnly || value.enabled) ? chip(text.listen, "review") : null,
     ),
     hasRangeSetup ? null : note(
       op.scope === "local"
@@ -387,6 +388,7 @@ function drawLine(points, className, description, kind = "wave", fixedScale) {
 }
 function globalLabel(op, strength) {
   const p = op.parameters;
+  if (op.type === "dynamic_eq") return types.dynamic_eq + " (" + textureMethods[p.method] + ")";
   if (op.type === "normalize") return ui.planGain(signed(p.expectedGainDb));
   if (op.type === "equalizer") {
     return types.equalizer + " (" + names[p.bandId] + " " + signed(p.gainDb) + ")";
@@ -399,7 +401,7 @@ export function globalPlan(state, api) {
   const target = $("global-options");
   const focus = target.contains(document.activeElement) && document.activeElement.dataset.key;
   const options = [];
-  for (const op of state.proposal?.operations ?? []) {
+  for (const op of availableOperations(state.proposal)) {
     if (op.scope !== "global" || op.type === "stereo_width") continue;
     const value = current(state, op);
     options.push(check(
@@ -444,7 +446,7 @@ export function refreshLimiter(state, api) {
 
 function renderGroups(state, api, sections) {
   const wanted = (key) => !sections || sections.includes(key);
-  const b = state.before, ops = state.proposal?.operations ?? [];
+  const b = state.before, ops = availableOperations(state.proposal);
   const all = (type) => ops.filter((x) => x.type === type);
   const single = (type) => all(type)[0];
   const out = [];
@@ -571,14 +573,29 @@ function renderGroups(state, api, sections) {
     }
   }
   if (wanted("persistent")) {
+    const methods = b?.noise.dynamicEq?.methods;
+    const eq = methods?.[state.textureMethod];
+    const t = dynamicEqText;
+    const [status, ...lines] = dynamicEqEvidence(eq);
     out.push(
       header("persistent"),
       row(
         b ? h("div", null,
-          spectralNoiseEvidence(b.noise.spectral).map(note),
-          details(ui.noiseData, b.noise.spectral),
+          chip(status, eq?.listenRecommended ? "review" : ""),
+          lines.map(note),
+          state.pinnedTexture ? note(t.listen(interval(state.pinnedTexture))) : null,
+          eq?.range ? check(t.pin, !!state.pinnedTexture, api.pinTexture, { "data-key": "texture-pin" }) : null,
+          eq?.range ? h("div", { class: "control-group" },
+            button(ui.eqOriginal, () => api.previewEq(false), { "data-key": "eq-original" }),
+            button(ui.eqPreview, () => api.previewEq(true), { "data-key": "eq-preview" }),
+          ) : null,
         ) : empty(),
-        operation(state, api, single("spectral_denoise")),
+        h("div", null,
+          field(t.method, pick(textureMethods, state.textureMethod, api.textureMethod,
+            disabled || !methods?.dynamic.range, "texture-method")),
+          note(t.description[state.textureMethod]),
+          operation(state, api, single("dynamic_eq")),
+        ),
       ),
     );
   }

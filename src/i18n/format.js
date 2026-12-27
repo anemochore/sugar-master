@@ -7,7 +7,7 @@ import {
   labels,
   noiseText,
   peakReview,
-  skipped,
+  dynamicEqText,
   text,
 } from "./index.js";
 export const num = (x, unit = "", digits = 2) =>
@@ -35,7 +35,7 @@ export function interval(range) {
 }
 export const hasAdjustableStrength = (type) =>
   type !== "normalize" && type !== "limiter" && type !== "stereo_width" &&
-  type !== "equalizer";
+  type !== "equalizer" && type !== "dynamic_eq";
 
 export function metric(key, block) {
   const [label, unit] = labels[key];
@@ -57,50 +57,18 @@ export const peakReviewMessage = (peak) =>
     peak.activeWindows,
   );
 
-export function spectralNoiseEvidence(spectral) {
-  const { thresholds: t, residualScreen: screen, bypassReason } = spectral;
-  if (spectral.reason === "disabled") return [noiseText.disabled];
-  if (
-    spectral.status === "unavailable" ||
-    ["insufficient-audio-length", "no-valid-analysis-band"].includes(
-      bypassReason,
-    )
-  ) {
-    return [skipped[bypassReason] ?? judgments.unavailable];
-  }
-  const lines = [
-    spectral.recommendedBypass ? noiseText.bypass : noiseText.pass,
+export function dynamicEqEvidence(eq) {
+  const t = dynamicEqText;
+  if (eq?.status !== "measured") return [t.unavailable];
+  if (!eq.range) return [t.inactive];
+  return [
+    eq.listenRecommended ? t.recommended : t.optional,
+    t.band(num(eq.bandReductionDb, "dB")),
+    t.reduction(num(eq.averageReductionDb, "dB"), num(eq.maximumReductionDb, "dB")),
+    t.activity(num(eq.activePercent, "%"), num(eq.activeSec, "초", 1)),
+    t.best(interval(eq.range), num(eq.bestAverageDb, "dB")),
+    t.guidance,
   ];
-  if (!spectral.recommendedBypass) lines.push(advice.spectral_noise);
-  if (t) {
-    lines.push(
-      noiseText.scores(
-        num(spectral.globalScore),
-        num(t.globalScore),
-        num(spectral.maxSegmentScore),
-        num(t.segmentScore),
-      ),
-      noiseText.confidence(
-        num(spectral.estimationConfidence),
-        num(t.estimationConfidence),
-      ),
-    );
-  }
-  if (screen) {
-    lines.push(
-      noiseText.segments(
-        screen.activeSegments,
-        screen.totalSegments,
-        screen.minimumSegments,
-      ),
-      noiseText.bands(
-        num(screen.minimumPowerDbfs, "dBFS", 0),
-        num(screen.minimumFlatness),
-        num(screen.minimumBandScore),
-      ),
-    );
-  }
-  return lines;
 }
 
 export function sunoNoiseAdvice(analysis, source, assessment) {
@@ -124,6 +92,8 @@ export function noiseEvidence(event, channels) {
     ),
   );
   const lines = [noiseText.emsScore(num(event.confidence))];
+  const prediction = event.regions.find(r => r.score === event.confidence)?.evidence?.predictability;
+  if (Number.isFinite(prediction)) lines.push(noiseText.predictable(num(100 * prediction, "%", 1)));
   if (Number.isFinite(rise)) lines.push(noiseText.rise(signed(rise)));
   return lines;
 }

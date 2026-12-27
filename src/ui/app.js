@@ -10,7 +10,7 @@ import {
   allowsCompressorProposal,
   resolvePolicy,
 } from "../mastering/advisor.js";
-import { validatePlan } from "../mastering/plan.js";
+import { availableOperations, validatePlan } from "../mastering/plan.js";
 import { exportName } from "../reports/filename.js";
 import { createReport, formatJson, formatLog } from "../reports/index.js";
 import {
@@ -67,6 +67,8 @@ const state = {
   widthEnabled: false,
   width: 1,
   allowLimit: false,
+  textureMethod: "dynamic",
+  pinnedTexture: null,
   eq: {},
   ranges: {},
   pages: {},
@@ -92,14 +94,14 @@ const localTypes = new Set([
   "local_spectral_correction",
 ]);
 const operationSections = {
-  declick: "noise", microburst: "noise", spectral_denoise: "persistent",
+  declick: "noise", microburst: "noise", dynamic_eq: "persistent",
   leveler: "leveler", local_spectral_correction: "local-tone",
   equalizer: "frequency", subsonic: "subsonic", compressor: "dynamics",
   bass_mono: "stereo", stereo_width: "stereo", normalize: "loudness", limiter: "limiter",
 };
 const policySections = {
   goal: "loudness", target: "loudness", ceiling: "loudness", allowLimit: "limiter",
-  eq: "frequency", width: "stereo", widthEnabled: "stereo", ranges: "local-tone",
+  textureMethod: "persistent", eq: "frequency", width: "stereo", widthEnabled: "stereo", ranges: "local-tone",
 };
 let reportKind = "before", raw = false, reportCache;
 
@@ -126,6 +128,7 @@ function policy() {
     sourceType: state.source,
     truePeakCeilingDbtp: state.ceiling,
     allowLimiting: state.allowLimit,
+    textureMethod: state.textureMethod,
     eqGains: state.eq,
     stereoWidthScale: state.widthEnabled ? state.width : undefined,
     repairRanges: state.ranges,
@@ -138,7 +141,7 @@ function policy() {
 }
 function selected() {
   if (!state.proposal) return [];
-  return state.proposal.operations.flatMap((op) => {
+  return availableOperations(state.proposal).flatMap((op) => {
     const value = state.edits.get(op.id);
     const enabled = op.type === "stereo_width"
       ? state.widthEnabled
@@ -174,7 +177,7 @@ function setProposal(value) {
   if (!state.proposal.operations.some((op) => op.type === "limiter")) {
     state.edits.delete("limiter");
   }
-  for (const op of state.proposal.operations) {
+  for (const op of availableOperations(state.proposal)) {
     const edit = state.edits.get(op.id);
     if (edit && !op.allowedStrengths.includes(edit.strength)) {
       state.edits.set(op.id, {
@@ -209,6 +212,8 @@ function clearAnalysis() {
   state.openPlanGroups = new Set();
   $("master-task-status").textContent = "";
   showError("", "master-");
+  state.textureMethod = "dynamic";
+  state.pinnedTexture = null;
   state.eq = {};
   state.ranges = {};
   state.widthEnabled = false;
@@ -332,6 +337,20 @@ const api = {
     render("leveler");
   },
   listen,
+  textureMethod(value) {
+    changePolicy({ textureMethod: value });
+  },
+  pinTexture(enabled) {
+    state.pinnedTexture = enabled ? state.before.noise.dynamicEq.methods[state.textureMethod].range : null;
+    render("persistent");
+  },
+  previewEq(corrected) {
+    if (state.busy) return;
+    const method = state.textureMethod;
+    const range = state.pinnedTexture ?? state.before.noise.dynamicEq.methods[method].range;
+    player.previewEq(corrected, method, range,
+      () => task(ui.prepareEq, "previewEq", { method, range }, () => {}));
+  },
   listenAt(value, id, row) {
     listen({ startSec: value, endSec: value }, id, row);
   },
@@ -968,6 +987,8 @@ $("reset").onclick = () =>
     target: -14,
     ceiling: -1,
     allowLimit: false,
+    textureMethod: "dynamic",
+    pinnedTexture: null,
     eq: {},
     widthEnabled: false,
     width: 1,
