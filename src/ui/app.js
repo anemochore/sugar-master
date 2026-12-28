@@ -402,32 +402,33 @@ const api = {
   confirmRange(id, range) {
     changePolicy({ ranges: { ...state.ranges, [id]: range } });
   },
-  bulkControls(type, ops) {
+  bulkControls(type, ops, scope = "") {
+    const key = type + scope;
+    const selectLabel = scope ? ui.selectGroup : ui.selectAll;
+    const clearLabel = scope ? ui.clearGroup : ui.clearAll;
     const eligible = ops.filter((op) => op.range);
     const isSelected = (op) =>
       state.edits.get(op.id)?.enabled ?? op.selectedByDefault;
     return h(
       "div",
       { class: "control-group" },
-      button(ui.selectAll, () => api.batch(type, true), {
+      button(selectLabel, () => api.batch(type, true, eligible), {
         disabled: state.busy || !eligible.some((op) => !isSelected(op)),
-        "data-key": "batch-select:" + type,
-        "aria-label": types[type] + " " + ui.selectAll,
+        "data-key": "batch-select:" + key,
+        "aria-label": types[type] + " " + selectLabel,
       }),
-      button(ui.clearAll, () => api.batch(type, false), {
+      button(clearLabel, () => api.batch(type, false, eligible), {
         disabled: state.busy || !eligible.some(isSelected),
-        "data-key": "batch-clear:" + type,
-        "aria-label": types[type] + " " + ui.clearAll,
+        "data-key": "batch-clear:" + key,
+        "aria-label": types[type] + " " + clearLabel,
       }),
     );
   },
-  batch(type, enabled) {
+  batch(type, enabled, group) {
     if (state.busy || !state.proposal) return;
     const original = selected();
     const chosen = new Set(original.map((request) => request.id));
-    const group = state.proposal.operations.filter((op) =>
-      op.type === type && op.range
-    );
+
     let operations = group.filter((op) => chosen.has(op.id) !== enabled);
     const count = operations.length;
     if (enabled) {
@@ -705,6 +706,8 @@ function renderTimelines() {
     }
     const row = $("row-" + op.id);
     if (row) {
+      const cluster = row.closest(".burst-cluster");
+      if (cluster) cluster.open = true;
       const group = row.closest(".analysis-group");
       if (group) group.open = true;
       row.scrollIntoView({ block: "nearest" });

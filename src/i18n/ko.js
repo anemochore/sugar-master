@@ -82,7 +82,7 @@ export const sectionTitles = {
 };
 export const noiseFindingLabels = {
   impulse: [clickNoise, "구간"],
-  microburst: [types.microburst, "구간"],
+  microburst: [types.microburst, "건"],
 };
 export const findingSeverity = {
   minor: "청취 확인",
@@ -182,7 +182,7 @@ export const advice = {
     "이 시점 전후로 음색 차이가 커. 원본을 들어 보고 변화가 이어지는 구간을 확인해. 끊긴 악기 소리는 EQ로 되살릴 수 없어.",
   impulse: "짧게 튀는 파형이 있어. 딱 하는 잡음인지 악기 타격음인지 들어 봐.",
   microburst:
-    "앞뒤보다 고역이 잠깐 튀는 구간이야. 잡음인지 심벌이나 발음 소리인지 들어 봐.",
+    "음악적 타격음이나 발음도 검출될 수 있어. 실제로 잡음이 들리는 후보만 보정해.",
   level_variation:
     "앞뒤 구간에 비해 음량이 잠깐 튀거나 꺼졌어. 의도적인 강약인지 들어 봐.",
   subsonic_energy:
@@ -335,7 +335,9 @@ export const text = {
   apply: "적용",
   strength: "강도",
   recommended: "권장 강도",
-  reviewCount: (n) => "검토 후보 " + n + "개",
+  reviewCount: (n, groups) => "청취 권장 " + groups + "구간 (검토 후보 " + n + "개)",
+  burstDetails: (n, selected) => "개별 후보 " + n + "개" + (selected == null ? "" : " 중 " + selected + "개 선택"),
+  burstListen: "구간 청취",
   correctionCount: (n) => "보정 후보 " + n + "개",
   candidates: (n) => n ? n + "개 후보" : "탐지된 후보가 없어.",
   verified: "음량 및 피크 검증",

@@ -111,6 +111,8 @@ export const ui = {
   cancelled: "작업 취소",
   updateProposal: "보정 제안 갱신",
   invalidEnd: "종료 시각을 시작 시각보다 뒤로 지정해.",
+  selectGroup: "이 구간 모두 선택",
+  clearGroup: "이 구간 모두 해제",
   selectAll: "전체 선택",
   clearAll: "전체 해제",
   analyze: "음원 분석",

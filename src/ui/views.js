@@ -1,3 +1,4 @@
+import { burstGroups } from "../reports/burst-groups.js";
 import { availableOperations } from "../mastering/plan.js";
 import { TONE_REVIEW_SCORE } from "../analyzers/discontinuity.js";
 import {
@@ -289,14 +290,45 @@ function operation(state, api, op, extras, candidateLabel) {
 }
 const local = ["declick", "microburst", "leveler", "local_spectral_correction"];
 const pageSize = 12;
-function candidates(state, api, type, ops, left, right, output, countLabel) {
+function burstRows(state, api, groups, ops, left, output) {
+  const byId = new Map(ops.map((op) => [op.id, op]));
+  for (const { events, range } of groups) {
+    const members = events.map((event) => byId.get(event.id));
+    const id = "cluster-" + members[0].id;
+    const selected = state.proposal ? members.filter((op) => current(state, op).enabled).length : null;
+    const play = {
+      startSec: Math.max(0, range.startSec - 0.5),
+      endSec: Math.min(state.meta.durationSec, range.endSec + 0.5),
+    };
+    output.push(row(
+      h("div", { class: "control-group" }, h("strong", null, interval(range)),
+        button(text.burstListen, () => api.listen(play, id), {
+          class: "text-button", "data-key": id + ":play",
+        })),
+      state.proposal ? api.bulkControls("microburst", members, ":" + id) : null,
+      { id, class: "burst-heading", highlighted: state.focusId === id },
+    ));
+    const detailId = "details-" + id;
+    output.push(h("details", {
+      id: detailId, class: "burst-cluster", open: $(detailId)?.open ?? false,
+    }, h("summary", null, text.burstDetails(members.length, selected)),
+    members.map((op) => row(left(op),
+      state.proposal
+        ? operation(state, api, op, null, types.microburst + " " + interval(op.range))
+        : button(ui.listen, () => api.listen(op.range, op.id), { class: "text-button" }),
+      { id: op.id, class: "noise-candidate", selected: current(state, op).enabled,
+        highlighted: state.focusId === op.id },
+    ))));
+  }
+}
+function candidates(state, api, type, ops, left, right, output, countLabel, groups) {
   const label = type === "declick" ? noiseFindingLabels.impulse[0] : types[type];
   output.push(row(
     h(
       "div",
       { class: "candidate-group-heading" },
       h("h4", null, label),
-      note(countLabel ?? text.candidates(ops.length)),
+      note(groups ? text.reviewCount(ops.length, groups.length) : countLabel ?? text.candidates(ops.length)),
       ops.length && type === "microburst" ? note(advice.microburst) : null,
       ops.length && type === "declick" ? note(advice.impulse) : null,
     ),
@@ -304,12 +336,13 @@ function candidates(state, api, type, ops, left, right, output, countLabel) {
     { id: "group-" + type, class: "candidate-group" },
   ));
   if (!ops.length) return;
+  if (groups) return burstRows(state, api, groups, ops, left, output);
   const page = Math.min(
     state.pages[type] ?? 0,
     Math.ceil(ops.length / pageSize) - 1,
   );
   for (const op of ops.slice(page * pageSize, (page + 1) * pageSize)) {
-    const noiseCandidate = type === "declick" || type === "microburst";
+    const noiseCandidate = type === "declick";
     const candidateLabel = noiseCandidate
       ? types[type] + " " + interval(op.range)
       : undefined;
@@ -565,8 +598,9 @@ function renderGroups(state, api, sections) {
           },
           null,
           out,
+          undefined,
           type === "microburst"
-            ? text.reviewCount(candidatesOfType.length)
+            ? burstGroups(candidatesOfType.map((op) => found.get(op.id)))
             : undefined,
         );
       }

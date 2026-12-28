@@ -445,6 +445,16 @@ input[type="checkbox"] {
   padding: 9px 16px;
   min-width: 0;
 }
+.burst-cluster > summary {
+  padding: 6px 14px 10px;
+  font-weight: 600;
+}
+.burst-cluster .pair {
+  margin-left: 12px;
+}
+.burst-heading > div {
+  padding-bottom: 4px;
+}
 .candidate-group {
   background: var(--panel2);
 }

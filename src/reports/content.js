@@ -1,3 +1,4 @@
+import { burstGroups } from "./burst-groups.js";
 import { levelerCandidates } from "../mastering/advisor.js";
 import { bassReviewMessage } from "../diagnostics/findings.js";
 import { TONE_REVIEW_SCORE } from "../analyzers/discontinuity.js";
@@ -98,7 +99,7 @@ function analysisSections(analysis, title, leveler, source) {
     for (
       const [key, events, count] of [
         ["impulse", noise.clicks, text.candidates],
-        ["microburst", noise.bursts, text.reviewCount],
+        ["microburst", noise.bursts, (n) => text.reviewCount(n, burstGroups(noise.bursts).length)],
       ]
     ) {
       noiseLines.push(text.labeled(noiseFindingLabels[key][0], count(events.length)));

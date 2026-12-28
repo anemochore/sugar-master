@@ -196,7 +196,8 @@ def run(client, samples, downloads, dev, quick):
       const first = $id('row-' + marks[0].dataset.operation);
       const second = $id('row-' + marks[1].dataset.operation);
       marks[0].click();
-      if (!first.classList.contains('highlighted')) return false;
+      if (!first.classList.contains('highlighted') || !first.closest('.burst-cluster').open) return false;
+      second.closest('.burst-cluster').open = true;
       second.querySelector('button.text-button').click();
       return $id('analysis-rows').querySelectorAll('.highlighted').length === 1 &&
         second.classList.contains('highlighted') && marks[1].classList.contains('active') &&
@@ -475,6 +476,23 @@ def run(client, samples, downloads, dev, quick):
         client.wait("$id('task-status').textContent.startsWith('음원 분석 완료') && !$id('reset').disabled", "Nachhall analysis")
         assert client.js("$id('source-type').value==='mastered' && $id('source-hint').hidden")
         assert client.js("!document.querySelector('[data-kind=local_spectral_correction]')")
+        assert client.js("""(() => {
+          const clusters = () => [...document.querySelectorAll('.burst-cluster')];
+          if (clusters().length !== 6 || !$id('row-group-microburst').textContent.includes('청취 권장 6구간 (검토 후보 22개)')) return false;
+          const group = () => clusters()[2];
+          group().open = true;
+          const head = () => group().previousElementSibling;
+          head().querySelector('button.text-button').click();
+          if (!head().classList.contains('highlighted')) return false;
+          head().querySelector('[data-key^="batch-select"]').click();
+          const checked = () => document.querySelectorAll('.burst-cluster input:checked').length;
+          if (!group().open || checked() !== 10) return false;
+          group().querySelector('input:checked').click();
+          if (checked() !== 9) return false;
+          head().querySelector('[data-key^="batch-clear"]').click();
+          return checked() === 0;
+        })()""")
+        client.click("mini-stop")
         client.click("download-json")
         second = downloads / "Nachhall.sugar-master.analysis.json"
         wait_until(second.is_file)
