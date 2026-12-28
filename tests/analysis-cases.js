@@ -1,6 +1,6 @@
 import { analyzeDynamicEq, renderDynamicEq } from "../src/analyzers/deq.js";
-import { advice, ui } from "../src/i18n/index.js";
-import { noiseEvidence, sunoNoiseAdvice } from "../src/i18n/format.js";
+import { advice, dynamicEqText, ui } from "../src/i18n/index.js";
+import { dynamicEqEvidence, noiseEvidence, sunoNoiseAdvice } from "../src/i18n/format.js";
 import { tone, ok, rejects } from "./fixtures.js";
 import { withChannels } from "../src/core/audio.js";
 import { analyze } from "../src/analyzers/index.js";
@@ -96,6 +96,17 @@ export const analysisCases = {
       ok(plan.operations.length === 1 && plan.operations[0].strength === strength);
     }
     ok(!comparison.operations.some(op => op.allowedStrengths.includes("strong")));
+  },
+  async textureAvailabilityMessages() {
+    const message = eq => dynamicEqEvidence(eq)[0];
+    ok(message(await analyzeDynamicEq(tone({ rate: 22050 }))) === dynamicEqText.lowSampleRate);
+    for (const rate of [24000, 48000]) {
+      ok(message(await analyzeDynamicEq(tone({ rate, amplitude: 0 }))) === dynamicEqText.inactive);
+    }
+    const skipped = await analyze(tone({ rate: 48000 }), { noise: false });
+    ok(message(skipped.noise.dynamicEq) === dynamicEqText.disabled);
+    ok(message(undefined) === dynamicEqText.unavailable);
+    ok(!message({ status: "unavailable" }).includes("24 kHz"));
   },
   async dynamicEqTracksLocalRisesAndMatchesPreview() {
     const quiet = await analyzeDynamicEq(tone({ amplitude: 0 }));

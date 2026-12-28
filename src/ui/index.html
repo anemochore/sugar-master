@@ -51,7 +51,7 @@
         <div class="input-actions">
           <label data-i18n-prepend="source"><select
               id="source-type"
-              required
+              aria-describedby="source-hint"
               disabled
             >
               <option value="" selected disabled data-i18n="selectSource">
@@ -60,7 +60,8 @@
               <option value="mastered" data-i18n="remastered"></option>
               <option value="unknown" data-i18n="unknownSource"></option>
             </select></label>
-          <div class="policy-summary" aria-live="polite">
+          <p id="source-hint" class="note" data-i18n="sourceHint"></p>
+          <div id="policy-summary" class="policy-summary" aria-live="polite" hidden>
             <div class="target-summary">
               <span data-i18n="goal"></span><strong id="target-summary"
               >—</strong>
@@ -83,14 +84,7 @@
           <div class="action-buttons">
             <button id="cancel" class="button" hidden data-i18n="cancel">
             </button>
-            <button
-              id="analyze"
-              class="button primary"
-              disabled
-              data-i18n-prepend="startAnalysis"
-            >
-              <span aria-hidden="true">↗</span>
-            </button>
+            <button id="retry-analysis" class="button primary" hidden data-i18n="retryAnalysis"></button>
           </div>
         </div>
         <div id="progress-wrap" class="progress-wrap" hidden>
@@ -128,9 +122,12 @@
           <h2 data-i18n-prepend="analysisResults">
             <span data-i18n="readOnly"></span>
           </h2>
-          <h2 data-i18n-prepend="settings">
+          <h2 id="settings-heading" data-i18n-prepend="settings">
             <span data-i18n="optional"></span>
           </h2>
+          <div id="settings-prompt" hidden>
+            <a class="text-button" href="#source-type" data-i18n="sourcePending"></a>
+          </div>
         </div>
         <div id="analysis-rows"></div>
       </section>
@@ -163,6 +160,7 @@
               data-i18n="cancel"
             >
             </button>
+            <a id="plan-source" class="text-button" href="#source-type" hidden data-i18n="chooseSource"></a>
             <button id="reset" class="button" data-i18n="reset"></button>
             <button
               id="master"

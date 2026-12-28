@@ -35,6 +35,10 @@ function peaks(audio) {
 }
 
 async function makeProposal(policy) {
+  if (!policy?.sourceType) {
+    current = undefined;
+    return { assessment: assessFeasibility(before, { sourceType: "" }) };
+  }
   const assessment = assessFeasibility(before, policy);
   current = {
     assessment,
@@ -111,7 +115,7 @@ globalThis.addEventListener(
         }
       } else if (type === "analyze") {
         before = await analyze(input, { ...ctx, includeTransitions: true, spectral: false });
-        result = { before, ...await makeProposal(payload.policy) };
+        result = { before, ...await makeProposal() };
       } else if (type === "propose") {
         result = await makeProposal(payload.policy);
       } else if (type === "render") {

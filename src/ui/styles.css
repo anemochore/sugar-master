@@ -214,10 +214,20 @@ main {
   align-items: end;
   margin-top: 12px;
 }
+#source-hint {
+  flex: 1 1 250px;
+  margin: 0;
+  padding-block: 7px;
+  color: var(--accent);
+}
 .policy-summary {
   display: flex;
   flex-wrap: wrap;
   gap: 6px 18px;
+}
+.input-actions label, #source-type {
+  min-width: 0;
+  max-width: 100%;
 }
 .input-actions label,
 .target-summary,
@@ -321,6 +331,11 @@ input[type="checkbox"] {
   text-decoration: underline;
   text-underline-offset: 3px;
 }
+.texture-test {
+  display: inline-block;
+  margin: 0 0 12px;
+  font-weight: 600;
+}
 .assessment {
   position: relative;
   display: flex;
@@ -396,6 +411,16 @@ input[type="checkbox"] {
 .workspace-head {
   background: var(--panel2);
   border-bottom: 1px solid var(--line);
+}
+#settings-prompt {
+  align-self: center;
+  padding: 10px 16px;
+}
+.analysis-only .pair > div:empty {
+  display: none;
+}
+.analysis-only .pair > div:first-child:has(+ div:empty) {
+  grid-column: 1 / -1;
 }
 .workspace-head h2 {
   padding: 13px 16px;

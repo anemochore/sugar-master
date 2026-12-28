@@ -65,6 +65,7 @@ function analysisSections(analysis, title, leveler, source) {
     findings,
     discontinuities,
   } = analysis;
+  const analysisOnly = source === "";
   const notes = (...keys) =>
     findings.filter((f) => keys.includes(f.type)).map((f) => {
       if (f.type === "bass_balance_review") {
@@ -87,7 +88,7 @@ function analysisSections(analysis, title, leveler, source) {
     ]),
     section(
       sectionTitles.frequency,
-      notes("bass_balance_review", "persistent_band_peak"),
+      analysisOnly ? [] : notes("bass_balance_review", "persistent_band_peak"),
       [text.band, text.energy],
       bands,
     ),
@@ -139,7 +140,7 @@ function analysisSections(analysis, title, leveler, source) {
         ),
       ),
     );
-    if (event.rangeSuggestion) {
+    if (!analysisOnly && event.rangeSuggestion) {
       changes.push(
         suggestedRange(event.rangeSuggestion),
       );
@@ -154,7 +155,7 @@ function analysisSections(analysis, title, leveler, source) {
         changeScores(event),
         changeDescription(event),
         detectionRanges(event),
-        event.rangeSuggestion && suggestedRange(event.rangeSuggestion),
+        !analysisOnly && event.rangeSuggestion && suggestedRange(event.rangeSuggestion),
       ),
     );
   }

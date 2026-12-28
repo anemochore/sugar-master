@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101719">
+  <title>고역 질감 A/B 테스트 | Sugar Master</title>
+  <link rel="stylesheet" href="./listen.css">
+  <script defer src="./listen.js"></script>
+</head>
+<body>
+<header>
+  <a class="home" href="../" aria-label="Sugar Master 열기">
+    <svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true">
+      <path d="M2 12v5m6-11v16m6-19v22m6-17v12m6-9v6" stroke="currentColor" stroke-width="3" stroke-linecap="round"/>
+    </svg>Sugar Master
+  </a>
+  <div class="song-link">Nachhall 공식 링크 <a href="https://suno.com/s/4YJ5JLhvcO4ncF7v" target="_blank" rel="noopener noreferrer">https://suno.com/s/4YJ5JLhvcO4ncF7v</a></div>
+</header>
+<main>
+  <h1>고역 질감 A/B 테스트</h1>
+  <p class="intro">다이내믹 EQ, 위너 필터, 주파수별 차감, 일반 EQ에 정해진 우열은 없어. 같은 곡도 사람마다 편하게 들리는 소리가 달라. 보컬의 ‘ㅅ’ 소리와 심벌의 잔향을 들으며 선명하고 편안한 쪽을 골라 봐. <strong>A와 B가 구분되지 않으면 ‘비슷해’를 골라.</strong></p>
+  <section class="card" aria-label="청취 비교">
+    <div class="line"><strong id="step" aria-live="polite"></strong><div id="steps" aria-hidden="true"></div></div>
+    <div id="rest" hidden>
+      <h2>잠시 쉬어 가자</h2><p id="restNote"></p><button id="resume">이어서 듣기</button>
+    </div>
+    <div id="work">
+      <div id="results" hidden>
+        <h2>내가 고른 고역 질감</h2>
+        <p id="scoreline"></p>
+        <table>
+          <caption>각 방식은 두 구간에서 3회씩, 총 6회 등장했어.</caption>
+          <thead><tr><th>방식</th><th>선택</th><th>비슷함</th><th>미선택</th></tr></thead>
+          <tbody id="rank"></tbody>
+        </table>
+        <p id="byClip"></p>
+        <p>이번 선택은 Nachhall 두 구간에서의 취향을 보여 줘. 다른 곡에서는 선호가 달라질 수 있어. Sugar Master 4번에서 네 곡으로도 비교해 봐.</p>
+        <div class="line"><a class="home" href="../">Sugar Master 열기 ↗</a><button id="copy">결과 복사</button></div>
+        <textarea id="copytext" aria-label="복사할 결과" readonly hidden></textarea>
+        <details><summary>12쌍의 보정 방식과 선택 보기</summary><ol id="reveal"></ol></details>
+        <h2>원본과 다시 듣기</h2>
+        <div class="line">
+          <select id="clip" aria-label="구간"><option value="0">구간 1</option><option value="1">구간 2</option></select>
+          <select id="method" aria-label="보정 방식"></select>
+        </div>
+      </div>
+      <div class="deck">
+        <div class="line"><b>Nachhall</b><span id="range"></span></div>
+        <canvas width="1200" height="112" id="seek" aria-hidden="true"></canvas>
+        <div class="line"><span id="clock">0.0 / 6.0 s</span><span id="playing" role="status">재생 대기</span><button id="stop" class="link">■ 정지</button></div>
+        <div class="two"><button id="a">▶ A</button><button id="b">▶ B</button></div>
+      </div>
+      <p class="small">재생 중 A와 B를 바꾸면 같은 위치에서 이어져. 정지 후에는 처음부터 다시 들어.</p>
+      <div id="err" role="alert"></div>
+      <div id="vote">
+        <h2>어느 쪽이 더 자연스럽고 편안해?</h2>
+        <div class="three"><button id="va" disabled>A 선택</button><button id="tie" disabled>비슷해</button><button id="vb" disabled>B 선택</button></div>
+        <p class="small" role="status" id="hint"></p>
+      </div>
+      <div class="line actions"><button class="link" id="back">한 쌍 뒤로</button><button class="link" id="pause">쉬었다 듣기</button><button class="link" id="reset">처음부터 다시</button></div>
+    </div>
+  </section>
+  <p id="save" class="small"></p>
+  <details>
+    <summary>어떻게 비교할까?</summary>
+    <p>다이내믹 EQ, 위너 필터, 주파수별 차감, 일반 EQ를 두 가지씩 비교해. 6초짜리 두 구간에서 모든 조합을 한 번씩 들어. 조합 순서는 섞고 두 번째 구간에서 각 조합의 A와 B를 맞바꿔. 방식 이름은 12쌍을 마친 뒤 공개해.</p>
+    <p>곡 전체를 기준으로 Sugar Master의 고역 질감 완화를 적용하고, 각 구간에서 원본과 네 보정본의 평균 음량(RMS)을 맞췄어. 구간마다 고역이 줄어든 정도는 달라. 들리는 차이가 작거나 선호가 없으면 ‘비슷해’를 골라도 돼.</p>
+    <p>편안한 음량에서 시작하고 귀가 피곤할 때는 쉬어 가. 선택 기록은 이 브라우저에만 저장해.</p>
+  </details>
+</main>
+</body>
+</html>

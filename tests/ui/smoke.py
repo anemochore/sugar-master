@@ -127,18 +127,32 @@ def run(client, samples, downloads, dev, quick):
           data.items.add(new File(['not a WAV'],'invalid.wav',{type:'audio/wav'}));
           $id('drop-zone').dispatchEvent(new DragEvent('drop',{dataTransfer:data,bubbles:true,cancelable:true}));
         }""")
-        client.wait("!$id('error').hidden && !$id('error').textContent.includes('Worker') && $id('analyze').disabled", "invalid dropped WAV")
+        client.wait("!$id('error').hidden && !$id('error').textContent.includes('Worker') && $id('retry-analysis').hidden", "invalid dropped WAV")
     client.file(samples / "Meereslied.wav")
     client.wait("!$id('source-type').disabled && /Meereslied/.test($id('file-name').textContent)", "WAV load")
-    assert client.js("$id('source-type').value==='' && $id('analyze').disabled")
-    client.click("analyze")
-    assert client.js("$id('plan-section').hidden")
+    assert client.js("$id('source-type').value==='' && $id('retry-analysis').hidden")
+    assert client.js("!$id('analyze') && !$id('cancel').hidden && $id('plan-section').hidden")
+    client.click("cancel")
+    client.wait("$id('task-status').textContent==='작업 취소' && !$id('retry-analysis').hidden", "analysis cancellation")
+    client.click("retry-analysis")
+    client.wait("$id('task-status').textContent.startsWith('음원 분석 완료')", "analysis without source")
+    assert client.js("""!$id('source-hint').hidden && $id('source-type').value==='' &&
+        $id('assessment').dataset.status==='limited_improvement' &&
+        $id('analysis-rows').textContent.includes('3:56.696') &&
+        $id('row-group-microburst').textContent.includes('검토 후보 4개') &&
+        !$id('analysis-rows').querySelector('[data-key$=":on"],[data-key=goal]') &&
+        !$id('settings-prompt').hidden && $id('master').disabled && $id('reset').disabled""")
+    client.js("""window.workerCalls=[];
+      const post=Worker.prototype.postMessage;
+      Worker.prototype.postMessage=function(message,...args){
+        workerCalls.push(message.type);return post.call(this,message,...args);
+      }""")
     if dev or client.js("!!$id('strength-summary')"):
         options = client.js("Array.from($id('source-type').options, option => [option.value, option.textContent.trim()])")
         assert options == [
             ["", "음원 유형 선택"],
             ["suno_original", "Suno에서 만들었고 리마스터하지 않은 곡"],
-            ["mastered", "Suno로든 뭘로든 리마스터링을 거친 곡"],
+            ["mastered", "이미 마스터링 또는 리마스터링을 거친 곡 (Suno에서 Remaster를 실행한 곡도 포함)"],
             ["unknown", "유형을 모르겠어"],
         ]
         for source, target, strength, compressor, history_hidden in [
@@ -147,18 +161,14 @@ def run(client, samples, downloads, dev, quick):
             ("unknown", "원본 유지", "약", "제안 없음", False),
         ]:
             client.change("#source-type", source)
+            client.wait("!$id('reset').disabled && $id('settings-prompt').hidden", "proposal after analysis")
             assert client.js("""[
                 $id('target-summary').textContent, $id('strength-summary').textContent,
                 $id('compressor-summary').textContent, $id('source-history-summary').hidden
             ]""") == [target, strength, compressor, history_hidden]
     else:
         client.change("#source-type", "unknown")
-    assert client.js("!$id('analyze').disabled")
-    client.click("analyze")
-    client.click("cancel")
-    client.wait("$id('task-status').textContent==='작업 취소' && !$id('analyze').disabled", "analysis cancellation")
-    client.click("analyze")
-    client.wait("$id('task-status').textContent.startsWith('음원 분석 완료')", "Meereslied analysis")
+    assert client.js("workerCalls.includes('propose') && !workerCalls.includes('analyze')")
     mastering_requires_selection = client.js(
         "$id('plan-section').querySelector('.fold-title').textContent === '구간별 검사 및 마스터링 실행'"
     )
@@ -457,11 +467,13 @@ def run(client, samples, downloads, dev, quick):
         client.wait("$id('result-note').textContent.includes('이전 설정')", "stale result marker")
         client.file(samples / "Nachhall.wav")
         client.wait("!$id('source-type').disabled && /Nachhall/.test($id('file-name').textContent)", "new source")
-        assert client.js("$id('source-type').value==='' && $id('analyze').disabled")
+        assert client.js("$id('source-type').value==='' && $id('retry-analysis').hidden")
         assert client.js("$id('download-wav').disabled && $id('results').hidden")
+        assert client.js("!$id('cancel').hidden")
+        client.change("#source-type", "suno_original")
         client.change("#source-type", "mastered")
-        client.click("analyze")
-        client.wait("$id('task-status').textContent.startsWith('음원 분석 완료')", "Nachhall analysis")
+        client.wait("$id('task-status').textContent.startsWith('음원 분석 완료') && !$id('reset').disabled", "Nachhall analysis")
+        assert client.js("$id('source-type').value==='mastered' && $id('source-hint').hidden")
         assert client.js("!document.querySelector('[data-kind=local_spectral_correction]')")
         client.click("download-json")
         second = downloads / "Nachhall.sugar-master.analysis.json"
@@ -482,10 +494,9 @@ def run(client, samples, downloads, dev, quick):
           $id('drop-zone').dispatchEvent(new DragEvent('drop',{dataTransfer:transfer,bubbles:true,cancelable:true}));
         }""")
         client.wait("!$id('source-type').disabled && /silence-fixture/.test($id('file-name').textContent)", "valid WAV drop")
-        assert client.js("$id('source-type').value==='' && $id('analyze').disabled")
+        assert client.js("$id('source-type').value==='' && $id('retry-analysis').hidden")
         client.change("#source-type", "unknown")
-        client.click("analyze")
-        client.wait("$id('task-status').textContent.startsWith('음원 분석 완료')", "silence fixture analysis")
+        client.wait("!$id('reset').disabled", "silence fixture analysis")
         assert client.js("$id('analysis-rows').textContent.includes('통합 음량 측정 불가')")
         assert client.js("$id('plan-summary').textContent.includes('선택된 보정 없음')")
         client.click("master")
@@ -509,7 +520,6 @@ def verify_clipping_section(client, wav, downloads):
     client.file(wav)
     client.wait("!$id('source-type').disabled && /Blackest Eyes/.test($id('file-name').textContent)", "clipping reference loaded")
     client.change("#source-type", "unknown")
-    client.click("analyze")
     client.wait("$id('assessment').dataset.status==='source_revision_recommended'", "full-scale clipping finding")
     panel = client.js("""[...document.querySelectorAll('.analysis-group')].find(
         group => group.querySelector('.fold-title').textContent === '음량 및 피크'
@@ -542,19 +552,83 @@ def verify_clipping_section(client, wav, downloads):
     print(f"Blackest Eyes full-scale runs: {before['qc']['hardClipEvents']}; "
           f"near full scale: {before['qc']['clipEvents']}; True Peak: {before['loudness']['truePeakDbtp']:.3f} dBTP", flush=True)
 
+def listening(client, base):
+    client.wait("!!document.querySelector('.texture-test')", "Sugar Master listening link")
+    assert client.js("""(() => {
+      const a=document.querySelector('#analysis-section-persistent .texture-test');
+      return a.target==='_blank' && a.relList.contains('noopener') &&
+        a.href===location.origin+'/listen/?dev=1';
+    })()""")
+    client.call("Page.navigate", url=base+"/listen/?dev=1")
+    client.wait("document.querySelector('#steps')?.children.length===12", "12 comparisons")
+    assert client.js("document.querySelector('.home').href===location.origin+'/src/ui/'")
+    client.call("Emulation.setDeviceMetricsOverride", width=360, height=800, deviceScaleFactor=1, mobile=True)
+    assert client.js("document.documentElement.scrollWidth<=innerWidth")
+    client.wait("peaks[0]?.length===150", "original waveform")
+    client.js("""(async()=>{
+      for(let i=0;i<100;i++){
+        const {pairs}=fresh();
+        if(new Set(pairs.map(p=>p.join())).size!==12)throw Error('orientation');
+        for (const six of [pairs.slice(0,6),pairs.slice(6)])
+          if(new Set(six.map(p=>p.slice().sort().join())).size!==6)throw Error('pair');
+      }
+      await play(0);
+    })()""", True)
+    assert client.js("peaks[0].length===150 && peaks[0].some(v=>v>3)")
+    client.wait("heard[0] && $('va').disabled", "first audition")
+    client.js("$('pause').click()")
+    client.call("Page.reload")
+    client.wait("location.pathname==='/listen/' && document.querySelector('#rest')?.hidden===false", "saved pause")
+    client.js("$('resume').click()")
+    client.js("""(async()=>{
+      const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+      for(let i=0;i<12;i++){
+        await play(0); await wait(600);
+        const t=start;
+        if(!heard[0] || !$('va').disabled) throw Error('A '+i);
+        await play(1); await wait(600);
+        if(!heard[1] || $('vb').disabled || start!==t)throw Error('B '+i);
+        $(['va','tie','vb'][i%3]).click();
+        if(active!==-1 || state.votes.length!==i+1)throw Error('vote');
+      }
+    })()""", True)
+    assert client.js("""finished() && !$('results').hidden && $('reveal').children.length===12 &&
+      [...$('rank').rows].every(r=>[...r.cells].slice(1).reduce((s,c)=>s+Number(c.textContent),0)===6)
+      && document.documentElement.scrollWidth<=innerWidth""")
+    client.js("""(async()=>{
+      $('clip').value=1; $('clip').onchange(); $('method').value=3;
+      await play(0);
+      if(sources[0].buffer!==await audio(1,0)||sources[1].buffer!==await audio(1,3))throw Error('review');
+      stop();
+      state.votes=state.pairs.map(([a,b])=>Number(a>b));render();
+      if(!$('byClip').textContent.includes('같은 방식 선택 6쌍'))throw Error('same');
+      state.votes.fill(0);render();
+      if(!$('byClip').textContent.includes('선택이 바뀜 6쌍'))throw Error('split');
+      state.votes.fill(2);render();
+      if(!$('scoreline').textContent.includes('모두 비슷'))throw Error('tie');
+    })()""", True)
+    client.call("Page.navigate", url=base+"/sugar-master/listen/")
+    client.wait("document.querySelector('#steps')?.children.length===12 && location.pathname.startsWith('/sugar-master/')", "Pages path")
+    assert client.js("document.querySelector('.home').href===location.origin+'/sugar-master/'")
+    assert client.js("(async()=>{await play(0);return sources.length===2})()", True)
+    assert not client.errors, client.errors
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--chrome", required=True)
-    parser.add_argument("--samples", required=True, type=Path)
-    parser.add_argument("--mode", choices=["dev", "pages", "file"], default="dev")
+    parser.add_argument("--samples", type=Path)
+    parser.add_argument("--mode", choices=["dev", "pages", "file", "listening"], default="dev")
     parser.add_argument("--quick", action="store_true")
     parser.add_argument("--clipping-sample", type=Path)
     args = parser.parse_args()
+    if args.mode != "listening" and not args.samples:
+        parser.error("--samples is required for mastering checks")
     root = Path(__file__).resolve().parents[2]
     with http.server.ThreadingHTTPServer(("127.0.0.1", 0), partial(StaticHost, directory=str(root))) as server:
         threading.Thread(target=server.serve_forever, daemon=True).start()
         base = f"http://127.0.0.1:{server.server_port}"
-        url = {"dev": base + "/src/ui/", "pages": base + "/sugar-master/", "file": (root / "index.html").as_uri()}[args.mode]
+        url = {"listening": base + "/src/ui/", "dev": base + "/src/ui/", "pages": base + "/sugar-master/", "file": (root / "index.html").as_uri()}[args.mode]
         with tempfile.TemporaryDirectory(prefix="sugar-ui-browser-", ignore_cleanup_errors=True) as profile:
             directory = Path(profile)
             downloads = directory / "downloads"
@@ -577,7 +651,10 @@ def main():
                         client.call("Network.enable")
                         client.call("Network.emulateNetworkConditions", offline=True, latency=0,
                                     downloadThroughput=0, uploadThroughput=0)
-                    run(client, args.samples, downloads, args.mode == "dev", args.quick)
+                    if args.mode == "listening":
+                        listening(client, base)
+                    else:
+                        run(client, args.samples, downloads, args.mode == "dev", args.quick)
                     if args.clipping_sample:
                         verify_clipping_section(client, args.clipping_sample, downloads)
                     socket.send(json.dumps({"id":client.index + 1, "method":"Browser.close"}))

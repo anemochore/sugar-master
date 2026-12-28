@@ -300,7 +300,7 @@ function candidates(state, api, type, ops, left, right, output, countLabel) {
       ops.length && type === "microburst" ? note(advice.microburst) : null,
       ops.length && type === "declick" ? note(advice.impulse) : null,
     ),
-    ops.length ? api.bulkControls(type, ops) : noProposal(),
+    !state.proposal ? null : ops.length ? api.bulkControls(type, ops) : noProposal(),
     { id: "group-" + type, class: "candidate-group" },
   ));
   if (!ops.length) return;
@@ -315,7 +315,8 @@ function candidates(state, api, type, ops, left, right, output, countLabel) {
       : undefined;
     output.push(row(
       left(op),
-      operation(state, api, op, right?.(op), candidateLabel),
+      state.proposal ? operation(state, api, op, right?.(op), candidateLabel)
+        : noiseCandidate ? button(ui.listen, () => api.listen(op.range, op.id), { class: "text-button" }) : null,
       {
         id: op.id,
         class: noiseCandidate ? "noise-candidate" : undefined,
@@ -451,6 +452,7 @@ function renderGroups(state, api, sections) {
   const single = (type) => all(type)[0];
   const out = [];
   const disabled = state.busy || !b;
+  const readOnly = b && !state.proposal;
   if (wanted("frequency")) {
     const views = { four: ui.four, seven: ui.seven, detail: ui.detail };
     out.push(
@@ -479,7 +481,7 @@ function renderGroups(state, api, sections) {
         out.push(
           row(
             band(entry),
-            state.bands === "four" ? eqRow(entry) : note(ui.eqInFour),
+            readOnly ? null : state.bands === "four" ? eqRow(entry) : note(ui.eqInFour),
           ),
         );
       }
@@ -488,7 +490,7 @@ function renderGroups(state, api, sections) {
           state.bands === "detail" ? null : note(
             ui.shareGuide,
           ),
-          note(
+          readOnly ? null : note(
             ui.eqGuide,
           ),
         ),
@@ -547,7 +549,7 @@ function renderGroups(state, api, sections) {
         [...b.noise.clicks, ...b.noise.bursts].map((x) => [x.id, x]),
       );
       for (const type of ["declick", "microburst"]) {
-        const candidatesOfType = all(type);
+        const candidatesOfType = readOnly ? (type === "declick" ? b.noise.clicks : b.noise.bursts) : all(type);
         candidates(
           state,
           api,
@@ -573,9 +575,12 @@ function renderGroups(state, api, sections) {
     }
   }
   if (wanted("persistent")) {
-    const methods = b?.noise.dynamicEq?.methods;
-    const eq = methods?.[state.textureMethod];
+    const result = b?.noise.dynamicEq;
+    const methods = result?.methods;
+    const eq = result?.status === "measured" ? methods?.[state.textureMethod] : result;
     const t = dynamicEqText;
+    const testUrl = location.protocol === "file:" ? "https://anemochore.github.io/sugar-master/listen/"
+      : globalThis.SUGAR_WORKER_SOURCE ? "./listen/" : "../../listen/?dev=1";
     const [status, ...lines] = dynamicEqEvidence(eq);
     out.push(
       header("persistent"),
@@ -584,17 +589,19 @@ function renderGroups(state, api, sections) {
           chip(status, eq?.listenRecommended ? "review" : ""),
           lines.map(note),
           state.pinnedTexture ? note(t.listen(interval(state.pinnedTexture))) : null,
-          eq?.range ? check(t.pin, !!state.pinnedTexture, api.pinTexture, { "data-key": "texture-pin" }) : null,
-          eq?.range ? h("div", { class: "control-group" },
+          !readOnly && eq?.range ? check(t.pin, !!state.pinnedTexture, api.pinTexture, { "data-key": "texture-pin" }) : null,
+          !readOnly && eq?.range ? h("div", { class: "control-group" },
             button(ui.eqOriginal, () => api.previewEq(false), { "data-key": "eq-original" }),
             button(ui.eqPreview, () => api.previewEq(true), { "data-key": "eq-preview" }),
           ) : null,
         ) : empty(),
         h("div", null,
-          field(t.method, pick(textureMethods, state.textureMethod, api.textureMethod,
-            disabled || !methods?.dynamic.range, "texture-method")),
-          note(t.description[state.textureMethod]),
-          operation(state, api, single("dynamic_eq")),
+          readOnly ? null : field(t.method, pick(textureMethods, state.textureMethod, api.textureMethod,
+            disabled || !methods?.dynamic?.range, "texture-method")),
+          readOnly ? null : note(t.description[state.textureMethod]),
+          note(t.preference),
+          h("a", { href: testUrl, target: "_blank", rel: "noopener noreferrer", class: "text-button texture-test" }, t.test),
+          readOnly ? null : operation(state, api, single("dynamic_eq")),
         ),
       ),
     );
@@ -610,7 +617,7 @@ function renderGroups(state, api, sections) {
             note(subsonicReference(b.spectrum)),
           )
           : empty(),
-        operation(state, api, single("subsonic")),
+        readOnly ? null : operation(state, api, single("subsonic")),
       ),
     );
   }
@@ -686,7 +693,7 @@ function renderGroups(state, api, sections) {
         ),
       );
       const levelerOps = all("leveler");
-      candidates(
+      if (!readOnly) candidates(
         state,
         api,
         "leveler",
@@ -730,14 +737,16 @@ function renderGroups(state, api, sections) {
     if (!b) out.push(row(empty(), noProposal()));
     else {
       const events = new Map(b.discontinuities.map((x) => [x.id, x]));
-      const review = all("local_spectral_correction");
+      const review = readOnly
+        ? b.discontinuities.filter(event => event.anomalyLevel === "high")
+        : all("local_spectral_correction");
       candidates(
         state,
         api,
         "local_spectral_correction",
         review,
         (op) => {
-          const event = events.get(op.findingIds[0]);
+          const event = readOnly ? op : events.get(op.findingIds[0]);
           return info(
             labelDetection(event),
             note(changeScores(event)),
@@ -866,7 +875,7 @@ function renderGroups(state, api, sections) {
           items("dynamics", ["dr", "plrDb", "crestFactorDb"]),
           items("loudness", ["loudnessRangeLu"]),
         ),
-        operation(state, api, single("compressor")),
+        readOnly ? null : operation(state, api, single("compressor")),
       ),
     );
   }
@@ -880,7 +889,7 @@ function renderGroups(state, api, sections) {
           ui.stereo,
           items("stereo", ["width", "correlation", "balanceDb", "monoLossDb"]),
         ),
-        h(
+        readOnly ? null : h(
           "div",
           null,
           operation(state, api, bass),
@@ -950,7 +959,7 @@ function renderGroups(state, api, sections) {
             )
             : null,
         ),
-        h(
+        readOnly ? null : h(
           "div",
           null,
           h(

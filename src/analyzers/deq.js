@@ -240,7 +240,7 @@ async function buildMethods(audio, options) {
 
 export async function analyzeDynamicEq(audio, options = {}) {
   checkpoint(options, "dynamicEq", 0);
-  if (audio.sampleRate < 24000) return { status: "unavailable" };
+  if (audio.sampleRate < 24000) return { status: "unavailable", reason: "low_sample_rate" };
   if (!cache.has(audio)) {
     cache.set(audio, await buildMethods(audio, options));
   }

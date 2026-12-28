@@ -59,6 +59,8 @@ export const peakReviewMessage = (peak) =>
 
 export function dynamicEqEvidence(eq) {
   const t = dynamicEqText;
+  if (eq?.reason === "low_sample_rate") return [t.lowSampleRate];
+  if (eq?.reason === "disabled") return [t.disabled];
   if (eq?.status !== "measured") return [t.unavailable];
   if (!eq.range) return [t.inactive];
   return [

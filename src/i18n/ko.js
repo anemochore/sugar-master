@@ -124,7 +124,7 @@ export const stageNames = {
 };
 export const sources = {
   suno_original: "Suno에서 만들었고 리마스터하지 않은 곡",
-  mastered: "Suno로든 뭘로든 리마스터링을 거친 곡",
+  mastered: "이미 마스터링 또는 리마스터링을 거친 곡 (Suno에서 Remaster를 실행한 곡도 포함)",
   unknown: "유형을 모르겠어",
 };
 
@@ -204,6 +204,8 @@ export const textureMethods = {
 export const dynamicEqText = {
   band: value => "6–12 kHz 전곡 에너지 예상 감소량 " + value,
   method: "보정 방식",
+  preference: "네 가지 방식에 정해진 우열은 없어. 곡과 취향에 따라 편하게 들리는 방식을 골라 봐.",
+  test: "Nachhall 고역 질감 A/B 테스트 (새 창)",
   pin: "현재 청취 구간 고정",
   listen: range => "비교 청취 구간 " + range,
   description: {
@@ -214,7 +216,9 @@ export const dynamicEqText = {
   },
   recommended: "청취 권장",
   optional: "선택 사항",
-  unavailable: "고역 질감을 분석할 수 없어. 24 kHz 이상의 음원을 새로 분석해 봐.",
+  unavailable: "고역 질감 분석 결과가 없어.",
+  lowSampleRate: "샘플레이트가 24 kHz 미만이라 고역 질감을 분석할 수 없어.",
+  disabled: "고역 질감 분석을 실행하지 않았어.",
   inactive: "고역이 두드러져 감쇠할 구간이 없어.",
   guidance: "치찰음이나 고역이 거슬리면 비교해 봐. 심벌과 잔향도 부드러워질 수 있어.",
   reduction: (mean, peak) => "예상 감쇠량 / 전곡 평균 " + mean + " / 최대 " + peak,

@@ -12,7 +12,8 @@ export async function analyze(audio, options = {}) {
   const noise = options.noise !== false ? await analyzeNoise(audio, options) : {
     clicks: [], bursts: [], spectral: { status: "unavailable", reason: "disabled" },
   };
-  if (options.noise !== false) noise.dynamicEq = await analyzeDynamicEq(audio, options);
+  noise.dynamicEq = options.noise !== false ? await analyzeDynamicEq(audio, options)
+    : { status: "unavailable", reason: "disabled" };
   const leveler = await analyzeLeveler(audio, options);
   const result = { schemaVersion: SCHEMA_VERSION, engineVersion: ENGINE_VERSION, algorithmVersion: ALGORITHM_VERSION,
     ...global, settings: { ...global.settings, noise: options.noise !== false, spectral: options.spectral !== false,

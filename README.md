@@ -10,7 +10,17 @@ Suno 등에서 만든 WAV를 브라우저에서 분석하고, 원하는 보정�
 python tools/dev-server.py
 ```
 
-개발 화면은 `src/ui/index.html`, CSS, JavaScript 모듈을 직접 읽어. WAV를 열고 파일마다 음원 유형을 선택한 뒤 분석할 수 있어. 작업은 브라우저 Worker가 실행하고 파일은 기기 안에 머물러. 개발 화면의 모듈과 Worker는 HTTP로 제공해야 해.
+개발 화면은 `src/ui/index.html`, CSS, JavaScript 모듈을 직접 읽어. WAV를 열면 분석이 자동으로 시작돼. 음원 유형 없이도 종합 판정과 분석 결과를 볼 수 있어. 분석 중이나 완료 후에 유형을 고르면 기존 측정값으로 보정 제안을 만들고 마스터링을 준비해. 분석을 취소한 뒤에는 ‘분석 다시 시도’를 누르면 돼. 작업은 브라우저 Worker가 실행하고 파일은 기기 안에 머물러. 개발 화면의 모듈과 Worker는 HTTP로 제공해야 해.
+
+## 고역 질감 A/B 테스트
+
+[Nachhall 청취 테스트](./listen/)에서 네 가지 고역 보정 방식을 이름을 가린 채 비교할 수 있어. 개발 서버에서는 [테스트 열기](http://127.0.0.1:8080/listen/?dev=1)를 눌러. 6초 구간 두 곳(1:46.318, 1:52.544)에서 6쌍씩, 총 12쌍을 듣고 어느 쪽이 편한지 선택해. 정해진 우열은 없어. 기록은 해당 브라우저에만 저장돼.
+
+배포할 때는 `listen/` 폴더와 그 안의 WAV 파일도 함께 올려. 음원은 메인 HTML에 포함되지 않아. 보정 알고리즘이 바뀌면 프로젝트 루트에서 아래 명령으로 발췌본을 갱신하고 청취 기록 키도 바꿔.
+
+```sh
+deno run --allow-read --allow-write=listen/audio tools/render-listening.js "Nachhall.wav"
+```
 
 ## CLI로 WAV, FLAC, 무손실 WavPack 분석하기
 
@@ -31,7 +41,7 @@ FLAC과 무손실 WV는 처음 사용할 때 Deno가 형식별 디코더를 npm�
 | 값 | 음원 유형 | 기본 목표 음량 |
 |---|---|---|
 | `suno_original` | Suno에서 만들고 리마스터하지 않은 곡 | −14 LUFS |
-| `mastered` | 이미 리마스터한 곡 | 원본 유지 |
+| `mastered` | 이미 마스터링 또는 리마스터링을 거친 곡 (Suno에서 Remaster를 실행한 곡도 포함) | 원본 유지 |
 | `unknown` (기본값) | 유형을 모르는 곡 | 원본 유지 |
 
 ## CLI 마스터링

@@ -174,6 +174,11 @@ function plan() {
 function setProposal(value) {
   state.assessment = value.assessment;
   state.proposal = value.proposal;
+  if (!state.proposal) {
+    reportCache = undefined;
+    plan();
+    return;
+  }
   if (!state.proposal.operations.some((op) => op.type === "limiter")) {
     state.edits.delete("limiter");
   }
@@ -293,7 +298,7 @@ async function changePolicy(keys, { resetEdits = false } = {}) {
   Object.assign(state, keys);
   const sections = new Set(Object.keys(keys).map((key) => policySections[key]));
   const refresh = !resetEdits && sections.size === 1 ? [...sections][0] : "all";
-  await task(ui.updateProposal, "propose", { policy: policy() }, (result) => {
+  return task(ui.updateProposal, "propose", { policy: policy() }, (result) => {
     if (resetEdits) state.edits.clear();
     setProposal(result);
   }, () => Object.assign(state, saved), refresh);
@@ -485,15 +490,16 @@ async function loadFile(file) {
   state.source = "";
   showCacheStatus();
   player.original();
-  await task(stageNames.decode, "load", { file }, (meta) => {
+  const loaded = await task(stageNames.decode, "load", { file }, (meta) => {
     state.file = file;
     state.meta = meta;
     player.original(file, meta);
   });
+  if (loaded) await analyze();
 }
 async function analyze() {
-  if (!state.file || !state.source || state.busy) return;
-  await task(ui.analyze, "analyze", { policy: policy() }, async (result) => {
+  if (!state.file || state.before || state.busy) return;
+  const completed = await task(ui.analyze, "analyze", {}, async (result) => {
     state.before = result.before;
     setProposal(result);
     if (canCacheAnalysis) {
@@ -532,6 +538,13 @@ async function analyze() {
       }
     }
   });
+  if (completed && state.source) {
+    // Use the last selection made during analysis. Keep the measurements if proposal generation fails.
+    const source = state.source;
+    const status = $("task-status").textContent;
+    state.source = "";
+    if (await changePolicy({ source })) $("task-status").textContent = status;
+  }
 }
 
 function showCacheStatus(message = "") {
@@ -595,7 +608,7 @@ function hasCurrentResult() {
   return !!state.result && state.resultPlanKey === state.planKey;
 }
 function canMaster() {
-  return !state.busy && !!state.plan?.operations.length && !hasCurrentResult();
+  return !!state.source && !!state.proposal && !state.busy && !!state.plan?.operations.length && !hasCurrentResult();
 }
 async function master() {
   if (!canMaster()) return;
@@ -885,10 +898,12 @@ function render(section = "all") {
       meta.encoding ?? "",
     )
     : "";
-  $("source-type").disabled = busy || !meta;
+  $("source-type").disabled = !meta || (busy && (taskType !== "analyze" || !!before));
+  $("source-hint").hidden = !!state.source;
+  $("policy-summary").hidden = !state.source;
   $("source-type").value = state.source;
   $("choose-file").disabled = busy;
-  $("analyze").disabled = busy || !meta || !state.source;
+  $("retry-analysis").hidden = busy || !meta || !!before;
   const mastering = taskType === "render";
   showTaskControls("", busy && !mastering);
   showTaskControls("master-", busy && mastering);
@@ -908,18 +923,23 @@ function render(section = "all") {
     ? ui.byAnalysis
     : ui.noSuggestion;
   $("source-history-summary").hidden = currentPolicy?.sourceType !== "unknown";
+  const analysisOnly = !!before && !state.proposal;
+  $("settings-heading").hidden = analysisOnly;
+  $("settings-prompt").hidden = !analysisOnly;
+  $("analysis-rows").classList.toggle("analysis-only", analysisOnly);
+  $("plan-source").hidden = !analysisOnly;
   $("plan-section").hidden = !before;
   const planned = state.plan?.operations ?? [];
   const locals = planned.filter((op) => op.scope === "local").length;
   const review = planned.filter((op) => op.requiresReview).length;
-  $("plan-summary").textContent = state.plan
+  $("plan-summary").textContent = before && !state.proposal ? ui.sourceHint : state.plan
     ? planned.length
       ? ui.planSummary(planned.length - locals, locals, review)
       : ui.noSelection
     : "";
   $("plan-error").hidden = !state.planError;
   $("plan-error").textContent = state.planError ?? "";
-  $("reset").disabled = busy || !before;
+  $("reset").disabled = busy || !state.proposal;
   $("master").disabled = !canMaster();
   $("listen").hidden = !meta;
   $("bit-depth").disabled = busy;
@@ -950,7 +970,7 @@ function render(section = "all") {
 }
 $("source-type").onchange = (e) => {
   const source = e.target.value;
-  if (!source || !state.file || state.busy) return;
+  if (!source || !state.file || $("source-type").disabled) return;
   if (state.before) changePolicy({ source });
   else {
     state.source = source;
@@ -978,7 +998,10 @@ for (const event of ["dragenter", "dragover", "dragleave", "drop"]) {
       );}
   });
 }
-$("analyze").onclick = analyze;
+$("retry-analysis").onclick = () => {
+  if (engine?.closed) loadFile(state.file);
+  else analyze();
+};
 $("cancel").onclick = $("master-cancel").onclick = cancelTask;
 $("master").onclick = master;
 $("reset").onclick = () =>
