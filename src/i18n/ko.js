@@ -175,7 +175,7 @@ export const cli = {
   saved: (path) => "로그 저장 " + path,
 };
 export const advice = {
-  sunoRemaster: "Suno에서 리마스터한 뒤 마이크로 버스트 검토 후보가 줄어들 수 있어. 새 후보가 생길 수도 있어. 고역을 살리고 싶다면 Clarity를 먼저 추천해. 두 곡에서 Natural과 비교했을 때 Clarity가 고역을 더 많이 보존했어. 같은 프로필에서도 결과가 달라질 수 있으니 원곡과 같은 구간을 비교해 들어 봐. 클릭음에 대한 효과는 아직 확인하지 못했어.",
+  sunoRemaster: "Suno에서 리마스터하면 마이크로 버스트 검토 후보가 줄어들 수 있어. Natural, Boost, Clarity 모두에서 감소하는 경향을 확인했어. 고역을 살리고 싶다면 Clarity를 먼저 추천해. 같은 프로필에서도 결과가 달라질 수 있으니 원곡과 비교해 들어 봐. 클릭음에 대한 효과는 아직 확인하지 못했어.",
   printed_clipping:
     "풀스케일에 붙어 평평해진 구간이 검출됐어. 게인을 낮춰도 이미 잘린 파형은 복원되지 않아.",
   near_full_scale:
@@ -232,6 +232,7 @@ export const noiseText = {
   channels: ["왼쪽 채널", "오른쪽 채널"],
   mono: "모노",
   confidenceLabel: (value) => "신뢰도 " + value,
+  burstBand: (duration, level) => "검출 길이 " + duration + " / 3.5 kHz 이상 고역 " + level,
   predictable: (value) => "변화량 예측 비율 " + value,
   emsScore: (value) => "EMS 점수 " + value,
   rise: (value) => "앞뒤보다 빠른 성분 " + value,

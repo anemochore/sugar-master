@@ -4,7 +4,7 @@ import { dynamicEqEvidence, noiseEvidence, sunoNoiseAdvice } from "../src/i18n/f
 import { tone, ok, rejects } from "./fixtures.js";
 import { withChannels } from "../src/core/audio.js";
 import { analyze } from "../src/analyzers/index.js";
-import { analyzeNoise, screenClicks, spectralPersistence } from "../src/analyzers/noise.js";
+import { analyzeNoise, meetsBurstReviewLimits, screenClicks, spectralPersistence } from "../src/analyzers/noise.js";
 import { proposeMastering } from "../src/mastering/advisor.js";
 import { validatePlan } from "../src/mastering/plan.js";
 import { applyMastering } from "../src/mastering/processor.js";
@@ -170,7 +170,14 @@ export const analysisCases = {
     const result = await analyzeNoise(input);
     ok(result.burstReview.detectedCount > 0 && !result.bursts.length);
   },
-  async microburstReviewKeepsIsolatedNoiseAndRejectsPercussion() {
+  microburstReviewRequiresAllThreeInclusiveLimits() {
+    ok(meetsBurstReviewLimits(.90, 12, -30));
+    ok(meetsBurstReviewLimits(.967655, 25.5, -25.754));
+    ok(!meetsBurstReviewLimits(.899, 25, -20));
+    ok(!meetsBurstReviewLimits(.96, 11.25, -25.862));
+    ok(!meetsBurstReviewLimits(.952, 14.25, -30.69));
+  },
+  async microburstReviewRejectsShortNoiseAndPercussion() {
     const start = 24000;
     const noise = tone({ frequency: 410, seconds: 1.5, stereo: true, amplitude: .075 });
     const rate = noise.sampleRate;
@@ -182,11 +189,7 @@ export const analysisCases = {
       prior = next;
     }
     const reviewed = await analyzeNoise(noise);
-    const [candidate] = reviewed.bursts;
-    ok(reviewed.bursts.length === 1 && candidate.confidence < .95);
-    ok(candidate.regions[0].evidence.predictability < reviewed.burstReview.maximumPredictabilityExclusive);
-    ok(candidate.channels.length === 1 && candidate.channels[0] === 0);
-    ok(Math.abs(candidate.timeSec - .5) < .01);
+    ok(reviewed.burstReview.detectedCount > 0 && reviewed.bursts.length === 0);
 
     const percussion = tone({ frequency: 410, seconds: 1.5, stereo: true, amplitude: .075 });
     for (let i = start; i < start + Math.round(.08 * rate); i++) {

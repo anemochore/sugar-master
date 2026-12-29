@@ -94,7 +94,11 @@ export function noiseEvidence(event, channels) {
     ),
   );
   const lines = [noiseText.emsScore(num(event.confidence))];
-  const prediction = event.regions.find(r => r.score === event.confidence)?.evidence?.predictability;
+  const { predictability: prediction, durationMs, highDbfs } =
+    event.regions.find(r => r.score === event.confidence)?.evidence ?? {};
+  if (Number.isFinite(durationMs) && Number.isFinite(highDbfs)) {
+    lines.push(noiseText.burstBand(num(durationMs, "ms"), num(highDbfs, "dBFS")));
+  }
   if (Number.isFinite(prediction)) lines.push(noiseText.predictable(num(100 * prediction, "%", 1)));
   if (Number.isFinite(rise)) lines.push(noiseText.rise(signed(rise)));
   return lines;

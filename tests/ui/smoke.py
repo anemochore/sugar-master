@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 import subprocess
 import tempfile
+import wave
 import threading
 import urllib.request
 from urllib.parse import unquote
@@ -139,7 +140,7 @@ def run(client, samples, downloads, dev, quick):
     assert client.js("""!$id('source-hint').hidden && $id('source-type').value==='' &&
         $id('assessment').dataset.status==='limited_improvement' &&
         $id('analysis-rows').textContent.includes('3:56.696') &&
-        $id('row-group-microburst').textContent.includes('검토 후보 4개') &&
+        $id('row-group-microburst').textContent.includes('검토 후보 0개') &&
         !$id('analysis-rows').querySelector('[data-key$=":on"],[data-key=goal]') &&
         !$id('settings-prompt').hidden && $id('master').disabled && $id('reset').disabled""")
     client.js("""window.workerCalls=[];
@@ -188,22 +189,7 @@ def run(client, samples, downloads, dev, quick):
             );
         })()""")
     assert not dev or new_burst_screen
-    expected_bursts = 4 if new_burst_screen else 27
-    expected_summary = f"검토 후보 {expected_bursts}개" if new_burst_screen else "검출 921개 / 검토 표시 27개"
-    assert client.js(f"document.querySelectorAll('[data-kind=microburst]').length==={expected_bursts}")
-    assert client.js("""(() => {
-      const marks = $id('plan-timeline').querySelectorAll('[data-kind=microburst]');
-      const first = $id('row-' + marks[0].dataset.operation);
-      const second = $id('row-' + marks[1].dataset.operation);
-      marks[0].click();
-      if (!first.classList.contains('highlighted') || !first.closest('.burst-cluster').open) return false;
-      second.closest('.burst-cluster').open = true;
-      second.querySelector('button.text-button').click();
-      return $id('analysis-rows').querySelectorAll('.highlighted').length === 1 &&
-        second.classList.contains('highlighted') && marks[1].classList.contains('active') &&
-        !marks[0].classList.contains('active');
-    })()""")
-    client.click("mini-stop")
+    assert client.js("!document.querySelector('[data-kind=microburst]')")
     summary_text = client.js("$id('analysis-rows').textContent")
     assert client.js("$id('row-group-declick').querySelector('h4').textContent==='클릭음'")
     assert "고역 질감 완화" in summary_text
@@ -246,17 +232,9 @@ def run(client, samples, downloads, dev, quick):
     client.js("document.querySelector('[data-key=texture-pin]').click()")
     client.click("clear-range")
     assert client.js(denoise_off)
-    assert expected_summary in summary_text.replace(" \u00b7 ", " / ")
+    assert "검토 후보 0개" in summary_text.replace(" \u00b7 ", " / ")
     assert client.js("""[...document.querySelectorAll('[data-key]')].find(x=>x.dataset.key==='eq:bass').value==='-1'""")
     assert client.js("""[...document.querySelectorAll('[data-key]')].find(x=>x.dataset.key==='eq-bass:on').checked===false""")
-    client.js("""[...$id('plan-list').querySelectorAll('summary')].find(x=>x.textContent.startsWith('마이크로 버스트')).parentElement.open=true""")
-    client.wait("$id('plan-list').querySelectorAll('td').length>0", "candidate table")
-    assert client.js(f"$id('plan-list').querySelectorAll('tbody tr').length==={expected_bursts}")
-    client.js("""$id('plan-list').querySelector('[data-key="batch-select:microburst"]').click()""")
-    assert client.js(f"$id('plan-list').textContent.includes('마이크로 버스트: {expected_bursts} / {expected_bursts} 선택')")
-    client.js("""$id('plan-list').querySelector('[data-key="batch-clear:microburst"]').click()""")
-    assert client.js(f"$id('plan-list').textContent.includes('마이크로 버스트: 0 / {expected_bursts} 선택')")
-
     assert client.js("document.querySelector('[id^=row-local-eq-] input[type=checkbox]').disabled")
     assert client.js("$id('analysis-rows').textContent.includes('청취 구간 제안 3:56.696–3:58.846')")
     client.js("""document.querySelector('[data-key$=":suggested-listen"]').click()""")
@@ -284,15 +262,10 @@ def run(client, samples, downloads, dev, quick):
         client.change('[data-key="eq:bass"]', 1)
         client.wait("!$id('reset').disabled", "EQ proposal")
         assert client.js("""[...document.querySelectorAll('[data-key]')].find(x=>x.dataset.key==='eq-bass:on').checked===false""")
-        client.js("""{
-          const box=document.querySelector('[id^=row-burst-] input[type=checkbox]');
-          box.click();
-        }""")
-        assert client.js("document.querySelector('[id^=row-burst-] input[type=checkbox]').checked")
         client.click("reset")
         client.wait("!$id('reset').disabled", "reset to engine defaults")
         assert client.js("""[...document.querySelectorAll('[data-key]')].find(x=>x.dataset.key==='eq:bass').value==='-1'""")
-        assert client.js("!document.querySelector('[id^=row-burst-] input[type=checkbox]').checked")
+        assert client.js("!document.querySelector('[id^=row-burst-] input[type=checkbox]')")
     assert client.js("$id('download-wav').disabled")
     assert client.js("[...document.querySelectorAll('[data-key]')].filter(x=>x.dataset.key.startsWith('eq:')).length===4")
     client.change("[data-key=bands]", "seven")
@@ -304,7 +277,7 @@ def run(client, samples, downloads, dev, quick):
     client.click("log-raw")
     before_log = client.js("$id('dialog-body').textContent")
     for phrase in ["1 dB 이상 감쇠 예상 시간", "3:56.696", "음색 변화 점수 9.32점 (10점 만점)", "대표 구간",
-                   "저역 컷 청취 제안", "검토 후보 4개", "종합 판정: 제한적 개선 가능"]:
+                   "저역 컷 청취 제안", "검토 후보 0개", "종합 판정: 제한적 개선 가능"]:
         assert phrase in before_log and phrase in formatted_text, phrase
     for phrase in ["고역 잡음성 성분 완화 (experimental)", "spectral_drop", "limited_improvement", "LOCAL_HIGH_FREQUENCY_RESIDUAL", "지속 고역 잔차"]:
         assert phrase not in before_log and phrase not in formatted_text, phrase
@@ -323,7 +296,7 @@ def run(client, samples, downloads, dev, quick):
     assert before_log_path.read_text(encoding="utf-8") == before_log
     client.change("#source-type", "suno_original")
     client.wait("!$id('master').disabled && $id('target-summary').textContent.includes('-14')", "policy change")
-    assert client.js("$id('row-suno-remaster').textContent.includes('Suno에서 리마스터')")
+    assert client.js("!$id('row-suno-remaster')")
     for op in client.js("""[...document.querySelectorAll('[data-key$=":on"]:checked')].map(x=>x.dataset.key)"""):
         if op != "normalize:on":
             client.js(f'document.querySelector(\'[data-key="{op}"]\').click()')
@@ -479,17 +452,17 @@ def run(client, samples, downloads, dev, quick):
         assert client.js("!document.querySelector('[data-kind=local_spectral_correction]')")
         assert client.js("""(() => {
           const clusters = () => [...document.querySelectorAll('.burst-cluster')];
-          if (clusters().length !== 6 || !$id('row-group-microburst').textContent.includes('청취 권장 6구간 (검토 후보 22개)')) return false;
-          const group = () => clusters()[2];
+          if (clusters().length !== 1 || !$id('row-group-microburst').textContent.includes('청취 권장 1구간 (검토 후보 1개)')) return false;
+          const group = () => clusters()[0];
           group().open = true;
           const head = () => group().previousElementSibling;
           head().querySelector('button.text-button').click();
           if (!head().classList.contains('highlighted')) return false;
           head().querySelector('[data-key^="batch-select"]').click();
           const checked = () => document.querySelectorAll('.burst-cluster input:checked').length;
-          if (!group().open || checked() !== 10) return false;
+          if (!group().open || checked() !== 1) return false;
           group().querySelector('input:checked').click();
-          if (checked() !== 9) return false;
+          if (checked() !== 0) return false;
           head().querySelector('[data-key^="batch-clear"]').click();
           return checked() === 0;
         })()""")
@@ -499,7 +472,50 @@ def run(client, samples, downloads, dev, quick):
         wait_until(second.is_file)
         data = json.loads(second.read_text(encoding="utf-8"))["before"]
         assert all(event["anomalyLevel"] != "high" for event in data["discontinuities"])
+        [burst] = data["noise"]["bursts"]
+        assert abs(burst["timeSec"] - 70.787) < .001
+        evidence = max(burst["regions"], key=lambda x: x["score"])["evidence"]
+        assert abs(evidence["highDbfs"] + 25.754) < .01 and evidence["durationMs"] == 25.5
         print(f"Nachhall: {data['loudness']['integratedLufs']:.3f} LUFS, 0 high anomalies", flush=True)
+
+        # Repeat a real transient so marker switching and batch selection still cover two events.
+        pair = downloads / "burst-pair.wav"
+        with wave.open(str(samples / "Nachhall.wav")) as src, wave.open(str(pair), "wb") as dst:
+            dst.setparams(src.getparams())
+            src.setpos(69 * src.getframerate())
+            dst.writeframes(src.readframes(3 * src.getframerate()) * 2)
+        client.file(pair)
+        client.wait("$id('file-name').textContent.includes('burst-pair') && !$id('source-type').disabled", "burst pair")
+        client.change("#source-type", "suno_original")
+        client.wait("$id('task-status').textContent.startsWith('음원 분석 완료') && !$id('reset').disabled", "pair analysis")
+        assert client.js("$id('row-suno-remaster').textContent.includes('Natural, Boost, Clarity')")
+        expected_bursts = 2
+        assert client.js(f"document.querySelectorAll('[data-kind=microburst]').length==={expected_bursts}")
+        assert client.js("""(() => {
+          const marks = $id('plan-timeline').querySelectorAll('[data-kind=microburst]');
+          const first = $id('row-' + marks[0].dataset.operation);
+          const second = $id('row-' + marks[1].dataset.operation);
+          marks[0].click();
+          if (!first.classList.contains('highlighted') || !first.closest('.burst-cluster').open) return false;
+          second.closest('.burst-cluster').open = true;
+          second.querySelector('button.text-button').click();
+          return $id('analysis-rows').querySelectorAll('.highlighted').length === 1 &&
+            second.classList.contains('highlighted') && marks[1].classList.contains('active') &&
+            !marks[0].classList.contains('active');
+        })()""")
+        client.click("mini-stop")
+        client.js("""[...$id('plan-list').querySelectorAll('summary')].find(x=>x.textContent.startsWith('마이크로 버스트')).parentElement.open=true""")
+        client.wait("$id('plan-list').querySelectorAll('td').length>0", "candidate table")
+        assert client.js(f"$id('plan-list').querySelectorAll('tbody tr').length==={expected_bursts}")
+        client.js("""$id('plan-list').querySelector('[data-key="batch-select:microburst"]').click()""")
+        assert client.js(f"$id('plan-list').textContent.includes('마이크로 버스트: {expected_bursts} / {expected_bursts} 선택')")
+        client.js("""$id('plan-list').querySelector('[data-key="batch-clear:microburst"]').click()""")
+        assert client.js(f"$id('plan-list').textContent.includes('마이크로 버스트: 0 / {expected_bursts} 선택')")
+
+        client.js("document.querySelector('[id^=row-burst-] input[type=checkbox]').click()")
+        assert client.js("document.querySelector('[id^=row-burst-] input[type=checkbox]').checked")
+        client.click("reset")
+        client.wait("!$id('reset').disabled && !document.querySelector('[id^=row-burst-] input[type=checkbox]').checked", "reset pair")
 
         client.js("""{
           const bytes=new ArrayBuffer(44+16000), header=new DataView(bytes);

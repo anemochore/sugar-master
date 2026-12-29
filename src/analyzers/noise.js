@@ -5,6 +5,7 @@ import {
   analyzeAdaptiveDenoiseSpectral,
   denoiseMicroBurstProposal,
 } from "../../vendor/ems-repair.js";
+import { SuiteTemFft } from "../../vendor/ems-fft.js";
 import { checkpoint, timeRange } from "../core/audio.js";
 
 export const noiseDefaults = () => adaptiveDenoiseDefaultConfig();
@@ -74,7 +75,11 @@ export function screenSpectralProfile(profile, rate, fftSize) {
 }
 
 const BURST_REDUCTION_DB = { weak: 2.25, medium: 3.375, strong: 4.5 };
-const MINIMUM_BURST_SCORE = .70;
+const MINIMUM_REGION_SCORE = .70;
+const MINIMUM_BURST_SCORE = .90;
+const MINIMUM_BURST_MS = 12;
+const BURST_HIGH_HZ = 3500;
+const MINIMUM_BURST_HIGH_DBFS = -30;
 const HIGH_BURST_SCORE = .95;
 const POWER_FLOOR = 1e-10;
 
@@ -129,11 +134,31 @@ function localBurstEvidence(samples, region, sampleRate) {
   };
 }
 
+// Use the calibrated 2048-point window, growing it for high sample rates.
+function burstHighDbfs(samples, start, end, rate, fft) {
+  const n = fft.n, re = new Float64Array(n), im = new Float64Array(n);
+  for (let i = start; i < end; i++) {
+    re[i - start] = samples[i] * Math.min(1, (i - start) / 12, (end - i - 1) / 12);
+  }
+  fft.transform(re, im);
+  let energy = 0;
+  for (let i = Math.ceil(BURST_HIGH_HZ * n / rate); i <= n / 2; i++) {
+    energy += re[i] ** 2 + im[i] ** 2;
+  }
+  return 10 * Math.log10(Math.max(1e-18, 2 * energy / n / (end - start)));
+}
+
+export function meetsBurstReviewLimits(score, durationMs, highDbfs) {
+  return score >= MINIMUM_BURST_SCORE && durationMs >= MINIMUM_BURST_MS &&
+    highDbfs >= MINIMUM_BURST_HIGH_DBFS;
+}
+
 function reviewBursts(audio, candidates) {
+  let fft;
   const settings = burstRepairSettings("weak");
   return candidates.flatMap(event => {
     const regions = event.regions.flatMap(region => {
-      if (region.score < MINIMUM_BURST_SCORE) return [];
+      if (region.score < MINIMUM_REGION_SCORE) return [];
       const samples = audio.channels[region.channel];
       const evidence = localBurstEvidence(samples, region, audio.sampleRate);
       if (!evidence) return [];
@@ -148,6 +173,14 @@ function reviewBursts(audio, candidates) {
     });
     if (!regions.length) return [];
     const strongest = regions.reduce((best, region) => region.score > best.score ? region : best);
+    // Screen the event on one channel. Retain the original vetted repair regions.
+    const { start, end, channel, score, evidence } = strongest;
+    const durationMs = (end - start) * 1000 / audio.sampleRate;
+    const size = Math.max(2048, 2 ** Math.ceil(Math.log2(end - start)));
+    if (fft?.n !== size) fft = new SuiteTemFft(size);
+    const highDbfs = burstHighDbfs(audio.channels[channel], start, end, audio.sampleRate, fft);
+    if (!meetsBurstReviewLimits(score, durationMs, highDbfs)) return [];
+    Object.assign(evidence, { durationMs, highDbfs });
     return [{
       id: "burst-" + (event.id + 1), timeSec: strongest.timeSec,
       range: timeRange(audio, Math.min(...regions.map(region => region.start)),
@@ -198,7 +231,9 @@ export async function analyzeNoise(audio, options = {}) {
   return {
     clicks: screenClicks(audio, clicks), bursts,
     burstReview: {
-      minimumScore: MINIMUM_BURST_SCORE, maximumPredictabilityExclusive: BURST_PREDICTION_LIMIT,
+      minimumScore: MINIMUM_BURST_SCORE, minimumDurationMs: MINIMUM_BURST_MS,
+      highBandStartHz: BURST_HIGH_HZ, minimumHighDbfs: MINIMUM_BURST_HIGH_DBFS,
+      maximumPredictabilityExclusive: BURST_PREDICTION_LIMIT,
       detectedCount: microBurst.repairCandidates.length,
       reviewCount: bursts.length,
     },
