@@ -80,7 +80,7 @@ export const ui = {
     offered: "게인만으로 목표 음량에 도달하기 어려워. 아래 리미터를 따로 선택해야 마스터링에 적용돼.",
   },
   targetHelp:
-    "Suno에서 만들었고 리마스터하지 않은 곡은 기본 목표 음량으로 −14 LUFS를 권장해. True Peak 상한은 기본값인 −1 dBTP를 권장해.",
+    "Spotify에 배포할 때는 음원 유형과 관계없이 통합 음량 −14 LUFS를 목표로 하고 True Peak는 −1 dBTP 미만으로 유지하는 걸 권장해. −14 LUFS보다 크게 마스터링한다면 True Peak는 −2 dBTP 미만을 권장해.",
   spectrum: "스펙트럼 특성",
   stereoBands: "스테레오 대역",
   dynamicsTimeline: "다이내믹스 타임라인",
