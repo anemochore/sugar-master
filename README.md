@@ -1,6 +1,8 @@
 # Sugar Master
 
-Suno 등에서 만든 WAV를 브라우저에서 분석하고, 원하는 보정만 골라 적용할 수 있어. 원본과 마지막으로 검증을 통과한 출력을 비교해 들을 수 있어. 선택을 바꾸면 마지막 출력에 이전 설정으로 실행한 결과라는 표시가 붙어.
+WAV, FLAC, 무손실 WavPack(.wv) 파일을 브라우저에서 분석하고, 원하는 보정만 골라 적용할 수 있어. 원본과 마지막으로 검증을 통과한 출력을 비교해 들을 수 있어. 선택을 바꾸면 마지막 출력에 이전 설정으로 실행한 결과라는 표시가 붙어.
+
+웹은 모노와 스테레오를 지원하고 결과는 WAV로 저장해. WAV는 오프라인에서도 열 수 있어. FLAC이나 무손실 WV 파일을 선택하거나 끌어다 놓으면 해당 형식의 디코더만 jsDelivr에서 받아. 음원은 전송하지 않아. 같은 Worker에서 디코더를 재사용해. 새로고침 후 저장한 분석을 복원할 때도 원본을 읽기 위해 인터넷 연결이 필요할 수 있어.
 
 ## 개발 화면 열기
 
@@ -10,7 +12,7 @@ Suno 등에서 만든 WAV를 브라우저에서 분석하고, 원하는 보정�
 python tools/dev-server.py
 ```
 
-개발 화면은 `src/ui/index.html`, CSS, JavaScript 모듈을 직접 읽어. WAV를 열면 분석이 자동으로 시작돼. 음원 유형 없이도 종합 판정과 분석 결과를 볼 수 있어. 분석 중이나 완료 후에 유형을 고르면 기존 측정값으로 보정 제안을 만들고 마스터링을 준비해. 분석을 취소한 뒤에는 ‘분석 다시 시도’를 누르면 돼. 작업은 브라우저 Worker가 실행하고 파일은 기기 안에 머물러. 개발 화면의 모듈과 Worker는 HTTP로 제공해야 해.
+개발 화면은 `src/ui/index.html`, CSS, JavaScript 모듈을 직접 읽어. 음원을 열면 분석이 자동으로 시작돼. 음원 유형 없이도 종합 판정과 분석 결과를 볼 수 있어. 분석 중이나 완료 후에 유형을 고르면 기존 측정값으로 보정 제안을 만들고 마스터링을 준비해. 분석을 취소한 뒤에는 ‘분석 다시 시도’를 누르면 돼. 작업은 브라우저 Worker가 실행하고 파일은 기기 안에 머물러. 개발 화면의 모듈과 Worker는 HTTP로 제공해야 해.
 
 ## 고역 질감 A/B 테스트
 
@@ -100,7 +102,7 @@ deno run --allow-read --allow-run --allow-write=index.html tools/build-ui.js
 deno run --allow-read --allow-run tools/build-ui.js --check
 ```
 
-루트 `index.html`을 더블클릭하면 서버나 인터넷 연결 없이 실행돼. GitHub Pages에서는 배포 브랜치의 루트 디렉터리를 게시 소스로 지정하면 같은 파일이 열려. 브라우저가 자동 재생을 제한하면 재생 버튼을 눌러. 클립보드 권한이 없으면 로그 창에서 원시 텍스트를 선택해 직접 복사할 수 있어.
+루트 `index.html`을 더블클릭하면 서버 없이 실행돼. FLAC과 WV 디코더는 HTML에 포함되지 않아. GitHub Pages에서는 배포 브랜치의 루트 디렉터리를 게시 소스로 지정하면 같은 파일이 열려. 브라우저가 자동 재생을 제한하면 재생 버튼을 눌러. 클립보드 권한이 없으면 로그 창에서 원시 텍스트를 선택해 직접 복사할 수 있어.
 
 국소 후보의 일괄 선택은 엔진이 허용한 범위만 적용하고, 기존 계획과 충돌하는 후보는 건너뛰어. 큰 재생기가 화면 밖으로 나가면 같은 오디오를 제어하는 미니 재생기가 나타나.
 
@@ -150,7 +152,7 @@ if (result.wav) {
 - 국소 EQ는 검출된 대역과 남아 있는 에너지를 확인한 후 제안해. `policyOptions.repairRanges[eventId]`에서 청취로 확인한 적용 구간을 받기 전에는 선택할 수 없어. 지역 필터는 앞부분을 읽어서 상태를 초기화하고 범위 안에서만 램프로 섞어. 레벨러도 선택 구간 안에서만 램프를 적용해.
 - `policyOptions.eqGains`로 4대역 수동 벨 보정값을 줄 수 있어. `referenceSpectrum`에는 이 엔진으로 만든 분석의 `spectrum.referenceGrid`를 넣어 Residual EQ를 제안할 수 있어. 프리셋 음원이나 내장 장르 모델은 사용하지 않아.
 - WAV 입력은 RIFF PCM16/24/32와 IEEE float32 모노 또는 스테레오야. 샘플레이트, 프레임 수, 채널 순서를 유지해. PCM16/24와 float32는 Float32Array로 정확히 읽고 PCM32 정수는 Float64Array를 써. PCM24가 기본 출력이야. 정수는 디더 없이 반올림하고 범위를 벗어나면 기본값에서 오류를 내. `clipping: "clamp"`를 명시하면 잘린 샘플 수를 보고해. float32는 유한한 범위 밖 진폭도 저장할 수 있어.
-- 최종 검증은 인코딩한 WAV를 실제로 다시 디코딩해서 실행해. `failed`이면 반환 PCM은 원본이고 내보낼 WAV는 `null`이야. A/B는 더 큰 버퍼를 낮춰 음량을 맞추고, 차분은 `B − A`야. 비교용 게인은 저장된 WAV에 적용되지 않아.
+- 최종 검증은 인코딩한 WAV를 실제로 다시 디코딩해서 실행해. `failed`이면 반환 PCM은 원본이고 내보낼 WAV는 `null`이야. A/B는 더 큰 버퍼를 낮춰 음량을 맞추고, 차분은 원본에서 보정본을 뺀 `A − B`야. 비교용 게인은 저장된 WAV에 적용되지 않아.
 
 ## 측정 정의
 
@@ -179,6 +181,7 @@ python tools/dev-server.py
 
 ```sh
 python tests/ui/smoke.py --chrome "<Chrome 실행 파일>" --samples "<Meereslied.wav와 Nachhall.wav 폴더>" --mode dev
+python tests/ui/smoke.py --chrome "<Chrome 실행 파일>" --samples "<Nachhall.wav 폴더>" --codec-ffmpeg "<테스트용 FFmpeg 실행 파일>"
 python tests/ui/smoke.py --chrome "<Chrome 실행 파일>" --samples "<Meereslied.wav와 Nachhall.wav 폴더>" --mode file
 python tests/ui/smoke.py --chrome "<Chrome 실행 파일>" --samples "<Meereslied.wav와 Nachhall.wav 폴더>" --mode pages --quick
 ```

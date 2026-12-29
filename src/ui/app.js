@@ -76,7 +76,7 @@ const state = {
   format: 24,
 };
 function engineFor(type) {
-  // Only these requests carry the WAV needed to initialize a fresh worker.
+  // Only these requests carry the file needed to initialize a fresh worker.
   if (type === "load" || type === "restore") {
     if (!engine || engine.closed) engine = openEngine();
   }
@@ -491,10 +491,10 @@ async function loadFile(file) {
   state.source = "";
   showCacheStatus();
   player.original();
-  const loaded = await task(stageNames.decode, "load", { file }, (meta) => {
+  const loaded = await task(stageNames.decode, "load", { file }, ({ meta, playback }) => {
     state.file = file;
     state.meta = meta;
-    player.original(file, meta);
+    player.original(playback ?? file, meta);
   });
   if (loaded) await analyze();
 }
@@ -586,7 +586,7 @@ async function resumeAnalysis() {
     state.meta = result.meta;
     state.before = result.before;
     setProposal(result);
-    player.original(state.file, state.meta);
+    player.original(result.playback ?? state.file, state.meta);
   }, () => Object.assign(state, originalSettings));
 }
 function downloadResult(result, planKey, run) {
@@ -920,11 +920,20 @@ function render(section = "all") {
   $("strength-summary").textContent = currentPolicy
     ? strengths[currentPolicy.strengthCap]
     : "—";
-  $("compressor-summary").textContent = !currentPolicy
-    ? "—"
-    : allowsCompressorProposal(currentPolicy.sourceType)
-    ? ui.byAnalysis
-    : ui.noSuggestion;
+  let compressorSummary = "—";
+  if (currentPolicy) {
+    const proposal = state.proposal;
+    if (proposal?.policy.sourceType === currentPolicy.sourceType) {
+      compressorSummary = proposal.operations.some((op) => op.type === "compressor")
+        ? ui.compressorProposed
+        : ui.noSuggestion;
+    } else {
+      compressorSummary = allowsCompressorProposal(currentPolicy.sourceType)
+        ? ui.compressorPending
+        : ui.noSuggestion;
+    }
+  }
+  $("compressor-summary").textContent = compressorSummary;
   $("source-history-summary").hidden = currentPolicy?.sourceType !== "unknown";
   const analysisOnly = !!before && !state.proposal;
   $("settings-heading").hidden = analysisOnly;

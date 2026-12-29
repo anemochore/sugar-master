@@ -156,7 +156,7 @@ def run(client, samples, downloads, dev, quick):
             ["unknown", "유형을 모르겠어"],
         ]
         for source, target, strength, compressor, history_hidden in [
-            ("suno_original", "-14.0 LUFS", "중", "분석 결과에 따라 제안", True),
+            ("suno_original", "-14.0 LUFS", "중", "제안 없음", True),
             ("mastered", "원본 유지", "약", "제안 없음", True),
             ("unknown", "원본 유지", "약", "제안 없음", False),
         ]:
@@ -433,6 +433,7 @@ def run(client, samples, downloads, dev, quick):
     client.wait("$id('mini-player').hidden", "mini hides when full player is visible")
 
     client.js("$id('audio').pause();$id('loop').checked=true;document.querySelector('[data-mode=diff]').click()")
+    assert client.js("""document.querySelector('[data-mode=diff]').textContent==='차분 (A − B)'""")
     client.wait("$id('diff-hint').hidden===false && $id('audio').readyState>=1 && $id('audio').duration<2", "local matched difference")
 
     print("Meereslied browser render, audio and downloads passed", flush=True)
@@ -632,14 +633,59 @@ def listening(client, base):
     assert not client.errors, client.errors
 
 
+def check_codecs(client, samples, folder, ffmpeg):
+    """Compare playback PCM for a real excerpt transcoded to each supported format."""
+    client.wait("document.querySelectorAll('.pair').length>=8", "codec workspace")
+    client.js("globalThis.$id=id=>document.getElementById(id)")
+    assert client.js("$id('file-input').accept==='.wav,.flac,.wv'")
+    ref = None
+    for ext in ["wav", "flac", "wv", "flac"]:
+        path = folder / ("excerpt." + ext)
+        if not path.exists():
+            subprocess.run([ffmpeg, "-loglevel", "error", "-i", str(samples / "Nachhall.wav"),
+                            "-t", "6", "-sample_fmt", "s16p" if ext == "wv" else "s16",
+                            str(path)], check=True)
+        if ext == "wv":
+            # Exercise drop handling without triggering the normal picker handler.
+            client.js("""$id('file-input').addEventListener('change', e => {
+              e.stopImmediatePropagation();
+              const data = new DataTransfer();
+              data.items.add(e.target.files[0]);
+              $id('drop-zone').dispatchEvent(new DragEvent('drop', {bubbles:true, dataTransfer:data}));
+            }, {once:true, capture:true})""")
+        client.file(path)
+        client.wait("!$id('error').hidden || ($id('task-status').textContent.startsWith('음원 분석 완료') && "
+                    f"$id('file-name').textContent==='excerpt.{ext}')", ext)
+        assert client.js("$id('error').hidden"), client.js("$id('error').textContent")
+        digest = client.js("""(async()=>{
+          const {decodeWav}=await import('/src/io/wav.js');
+          const pcm=await decodeWav(await (await fetch($id('audio').src)).arrayBuffer());
+          if(pcm.length!==288000||pcm.numChannels!==2||pcm.sampleRate!==48000)throw Error('format');
+          return Promise.all(pcm.channels.map(async ch=>Array.from(new Uint8Array(
+            await crypto.subtle.digest('SHA-256',ch)))));
+        })()""", True)
+        if ref is None:
+            ref = digest
+        assert digest == ref, ext
+    client.call("Page.navigate", url=client.js("location.origin+'/src/ui/?resume=1'"))
+    client.wait("document.querySelector('#task-status')?.textContent.startsWith('저장된 분석 복원 완료') && "
+                "document.querySelector('#audio').readyState>=1", "compressed input restore")
+    assert client.js("document.querySelector('#file-name').textContent==='excerpt.flac'")
+    assert client.js("document.querySelector('#audio').duration===6")
+    print("WAV, FLAC, WV original playback PCM matches", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--chrome", required=True)
     parser.add_argument("--samples", type=Path)
     parser.add_argument("--mode", choices=["dev", "pages", "file", "listening"], default="dev")
+    parser.add_argument("--codec-ffmpeg", help="Run the online lossless input test using this FFmpeg executable")
     parser.add_argument("--quick", action="store_true")
     parser.add_argument("--clipping-sample", type=Path)
     args = parser.parse_args()
+    if args.codec_ffmpeg and args.mode != "dev":
+        parser.error("--codec-ffmpeg requires dev mode")
     if args.mode != "listening" and not args.samples:
         parser.error("--samples is required for mastering checks")
     root = Path(__file__).resolve().parents[2]
@@ -669,7 +715,9 @@ def main():
                         client.call("Network.enable")
                         client.call("Network.emulateNetworkConditions", offline=True, latency=0,
                                     downloadThroughput=0, uploadThroughput=0)
-                    if args.mode == "listening":
+                    if args.codec_ffmpeg:
+                        check_codecs(client, args.samples, downloads, args.codec_ffmpeg)
+                    elif args.mode == "listening":
                         listening(client, base)
                     else:
                         run(client, args.samples, downloads, args.mode == "dev", args.quick)

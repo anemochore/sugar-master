@@ -1,3 +1,4 @@
+import { readInput } from "./audio-input.js";
 import { renderDynamicEq } from "../analyzers/deq.js";
 import { screenClicks } from "../analyzers/noise.js";
 import { makeFindings } from "../diagnostics/findings.js";
@@ -9,7 +10,6 @@ import {
   assessFeasibility,
   comparisonGains,
   createComparisonAudio,
-  decodeWav,
   encodeWav,
   extractSegment,
   proposeMastering,
@@ -94,21 +94,23 @@ globalThis.addEventListener(
           lastGood =
           current =
             undefined;
-        input = await decodeWav(payload.file, ctx);
-        result = {
+        const { audio, playback } = await readInput(payload.file, ctx);
+        input = audio;
+        const meta = {
           sampleRate: input.sampleRate,
           channels: input.numChannels,
           durationSec: input.duration,
           ...input.format,
           waveform: peaks(input),
         };
+        result = { meta, playback };
         if (type === "restore") {
           before = payload.before;
           before.discontinuities = before.discontinuities.filter(hasToneChange);
           before.noise.clicks = screenClicks(input, before.noise.clicks);
           before.findings = makeFindings(before);
           result = {
-            meta: result,
+            ...result,
             before,
             ...await makeProposal(payload.policy),
           };

@@ -16,6 +16,16 @@ function changingTone() {
 }
 
 export const masteringCases = {
+  differenceSubtractsProcessedFromOriginal() {
+    const a = createAudio(48000, [new Float64Array([.5, -.25])]);
+    const b = createAudio(48000, [new Float64Array([.125, -.125])]);
+    const level = integratedLufs => ({ loudness: { integratedLufs } });
+    const result = createComparisonAudio(a, b, level(-18), level(-12));
+    ok(result.differenceConvention === "A minus B");
+    near(result.rawDifference.channels[0][0], .375, 1e-9);
+    near(result.rawDifference.channels[0][1], -.125, 1e-9);
+    near(result.loudnessMatchedDifference.channels[0][0], .5 - .125 * 10 ** (-6 / 20), 1e-9);
+  },
   exportNames() {
     const input = "songs/추재 [clarity].WAV";
     ok(exportName(input, "before", "log") === "songs/추재 [clarity].sugar-master.analysis.log");

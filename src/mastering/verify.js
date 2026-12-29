@@ -101,9 +101,9 @@ export function createComparisonAudio(original, processed, before, after, range 
   const b = range ? extractSegment(processed, range) : processed;
   const { gainA, gainB, loudnessMatched } = comparisonGains(before, after);
   const scale = (audio, change) => change === 0 ? audio : withChannels(audio, audio.channels.map(c => c.map(x => x * gain(change))));
-  const diff = (first, second) => withChannels(first, first.channels.map((c, ch) => c.map((x, i) => second.channels[ch][i] - x)));
+  const diff = (first, second) => withChannels(first, first.channels.map((c, ch) => c.map((x, i) => x - second.channels[ch][i])));
   const matchedA = scale(a, gainA), matchedB = scale(b, gainB);
   return { original: a, processed: b, matchedA, matchedB, rawDifference: diff(a, b),
-    loudnessMatchedDifference: diff(matchedA, matchedB), gainA, gainB, loudnessMatched, differenceConvention: "B minus A",
+    loudnessMatchedDifference: diff(matchedA, matchedB), gainA, gainB, loudnessMatched, differenceConvention: "A minus B",
     alignment: "shared sample indices, zero inserted delay", differenceGainDb: 0 };
 }
