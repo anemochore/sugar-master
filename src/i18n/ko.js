@@ -312,7 +312,7 @@ export const reasons = {
   USER_STEREO_REQUEST: "직접 지정한 폭 배율",
   HIGH_CREST_AND_PLR_REVIEW: "DR과 PLR이 모두 높음",
   USER_TARGET: "직접 지정한 음량 설정",
-  SUNO_ORIGINAL_SUGGESTION: "음원 유형 기본값",
+  SUNO_ORIGINAL_SUGGESTION: "Suno 원곡 권장 목표 −14 LUFS",
   PRESERVE_CURRENT_LOUDNESS: "원본 음량 유지 / True Peak 상한 준수",
   PEAK_LIMITS_GAIN: "True Peak 상한에 맞춰 게인 제한",
   EXPLICIT_LIMITING_ALLOWED: "리미팅 제안 허용",

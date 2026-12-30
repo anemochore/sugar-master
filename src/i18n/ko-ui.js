@@ -70,6 +70,8 @@ export const ui = {
   channel: "채널",
   samples: "연속 샘플",
   custom: "직접 지정",
+  defaultGoal: (target) => "유형별 기본값 (" + target + ")",
+  keepLoudness: "원본 음량 유지",
   targetLufs: "목표 LUFS",
   limiterStatus: {
     keep: "목표가 원본 음량 유지라서 음량을 높이기 위한 리미터를 제안하지 않아.",

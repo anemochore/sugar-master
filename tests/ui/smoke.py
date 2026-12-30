@@ -163,6 +163,9 @@ def run(client, samples, downloads, dev, quick):
         ]:
             client.change("#source-type", source)
             client.wait("!$id('reset').disabled && $id('settings-prompt').hidden", "proposal after analysis")
+            default_goal = "−14 LUFS" if source == "suno_original" else "원본 음량 유지"
+            label = client.js("document.querySelector('[data-key=goal] option[value=auto]').textContent")
+            assert label.replace("-", "−") == f"유형별 기본값 ({default_goal})", label
             assert client.js("""[
                 $id('target-summary').textContent, $id('strength-summary').textContent,
                 $id('compressor-summary').textContent, $id('source-history-summary').hidden

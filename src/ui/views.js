@@ -1,4 +1,5 @@
 import { burstGroups } from "../reports/burst-groups.js";
+import { resolvePolicy } from "../mastering/advisor.js";
 import { availableOperations } from "../mastering/plan.js";
 import { TONE_REVIEW_SCORE } from "../analyzers/discontinuity.js";
 import {
@@ -63,6 +64,12 @@ import {
   time,
   types,
 } from "./dom.js";
+
+function defaultGoalLabel(sourceType) {
+  if (!sourceType) return text.goal;
+  const { targetLufs } = resolvePolicy({ sourceType });
+  return ui.defaultGoal(targetLufs == null ? ui.keepLoudness : num(targetLufs, "LUFS", 0));
+}
 
 const sectionOrder = Object.keys(sectionTitles);
 const sectionNumber = (section) =>
@@ -1003,8 +1010,8 @@ function renderGroups(state, api, sections) {
               text.target,
               pick(
                 {
-                  auto: reasons.SUNO_ORIGINAL_SUGGESTION,
-                  keep: text.keep,
+                  auto: defaultGoalLabel(state.source),
+                  keep: ui.keepLoudness,
                   "-18": "−18 LUFS",
                   "-16": "−16 LUFS",
                   "-14": "−14 LUFS",
