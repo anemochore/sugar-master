@@ -1,2 +1,4 @@
 spec/
 __pycache__/
+# Local audio, listening experiments, survey databases and per-track results
+/research/private/

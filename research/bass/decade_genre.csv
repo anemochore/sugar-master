@@ -1,0 +1,193 @@
+﻿음원 발매,장르,파일 수,폴더 수,저역 평균 (%),60% 초과 수,60% 초과율 (%)
+1950년대,jazz_modal_and_postbop,6,1,29.625522,0,0.0
+1960년대,MPB&bossa_nova,20,2,10.818297,0,0.0
+1960년대,blues,12,1,5.330751,0,0.0
+1960년대,jazz_smooth_swing_souljazz (old),12,1,7.583412,0,0.0
+1960년대,prog_or_psyche(excluding_folk),47,4,26.32745,2,4.255319
+1960년대,prog_or_psyche_germany,10,1,7.228177,0,0.0
+1970년대,folk_old,13,1,13.174625,0,0.0
+1970년대,jazz_cool (old),10,2,19.954581,0,0.0
+1970년대,jazz_modal_and_postbop,18,2,12.32227,0,0.0
+1970년대,newage&easy_listening,12,1,14.806667,0,0.0
+1970년대,pop_or_soul_old,32,2,17.254791,0,0.0
+1970년대,prog_or_psyche(excluding_folk),197,23,23.437931,0,0.0
+1970년대,prog_or_psyche_germany,12,4,28.00443,0,0.0
+1970년대,rock_old,51,3,20.242384,0,0.0
+1970년대,world_or_ethnic,10,1,82.018018,10,100.0
+1980년대,OST(anime),31,2,28.004057,0,0.0
+1980년대,blues,18,1,10.920055,0,0.0
+1980년대,chants (mostly gregorian),18,1,0.010444,0,0.0
+1980년대,jazz_smooth_swing_souljazz (old),23,2,23.882205,0,0.0
+1980년대,korean_folk,9,1,12.282367,0,0.0
+1980년대,korean_pop_old,8,1,22.574117,0,0.0
+1980년대,neo-classical&modern_classical,11,1,7.510013,0,0.0
+1980년대,pop_or_soul_old,26,2,16.598944,0,0.0
+1980년대,postrock&mathrock,6,1,38.296948,1,16.666667
+1980년대,prog_or_psyche(excluding_folk),160,13,21.574877,4,2.5
+1980년대,prog_or_psyche_germany,17,3,27.640682,0,0.0
+1980년대,rock_old,30,3,26.557049,0,0.0
+1980년대,synthpop&new_wave&some_indie_pop,12,1,26.416357,0,0.0
+1990년대,EBM,14,1,38.099347,0,0.0
+1990년대,MPB&bossa_nova,16,1,33.676899,0,0.0
+1990년대,OST,31,2,14.093071,0,0.0
+1990년대,OST(anime),423,23,22.395688,10,2.364066
+1990년대,canzone,20,1,11.948485,0,0.0
+1990년대,chants (mostly gregorian),37,2,0.128598,0,0.0
+1990년대,classical,8,1,9.608009,0,0.0
+1990년대,dnb_or_breakcore_or_chiptune,19,2,42.504696,3,15.789474
+1990년대,electronica_IDM_ambient,196,37,43.171158,56,28.571429
+1990년대,electronica_house_trance,20,2,39.38109,4,20.0
+1990년대,hiphop,25,1,52.03477,5,20.0
+1990년대,j-pop&rock,50,6,25.307476,1,2.0
+1990년대,jazz_cool (old),114,5,12.668903,0,0.0
+1990년대,jazz_modal_and_postbop,25,3,18.843231,0,0.0
+1990년대,jazz_modern,35,3,34.597512,2,5.714286
+1990년대,jazz_smooth_swing_souljazz (old),8,1,26.489653,0,0.0
+1990년대,korean_hiphop,53,3,34.69889,1,1.886792
+1990년대,korean_pop,176,13,27.869818,3,1.704545
+1990년대,korean_pop_old,70,7,29.045854,1,1.428571
+1990년대,korean_rock,195,18,29.510825,7,3.589744
+1990년대,korean_rock_old,25,2,24.458369,1,4.0
+1990년대,metal&grind,10,1,22.621684,0,0.0
+1990년대,modern_folk(singer-songwriter),68,6,27.848539,1,1.470588
+1990년대,neo-classical&modern_classical,21,2,16.360311,0,0.0
+1990년대,newage&easy_listening,14,1,30.357476,0,0.0
+1990년대,pop&rnb,50,3,41.725894,8,16.0
+1990년대,pop_or_soul_old,17,1,21.836438,0,0.0
+1990년대,postrock&mathrock,38,4,29.877458,1,2.631579
+1990년대,prog_or_psyche(excluding_folk),194,14,26.035791,10,5.154639
+1990년대,prog_or_psyche_germany,22,3,23.508134,0,0.0
+1990년대,rock,99,7,25.360189,1,1.010101
+1990년대,rock_old,83,7,28.980598,3,3.614458
+1990년대,synthpop&new_wave&some_indie_pop,10,1,31.61118,0,0.0
+1990년대,triphop&downtempo,43,4,42.855098,9,20.930233
+1990년대,world_or_ethnic,28,2,18.485564,0,0.0
+2000년대,MPB&bossa_nova,39,3,28.992616,3,7.692308
+2000년대,OST,51,3,21.53973,1,1.960784
+2000년대,OST(anime),219,11,24.253738,10,4.56621
+2000년대,OST(games),480,9,41.035732,44,9.166667
+2000년대,blues,18,1,1.122223,0,0.0
+2000년대,chanson,1,1,26.971874,0,0.0
+2000년대,chants (mostly gregorian),56,1,0.090356,0,0.0
+2000년대,classical,248,20,5.545679,2,0.806452
+2000년대,dnb_or_breakcore_or_chiptune,10,1,53.300137,1,10.0
+2000년대,electronica_IDM_ambient,437,58,33.69212,80,18.306636
+2000년대,electronica_house_trance,10,1,63.770282,6,60.0
+2000년대,folk_old,37,3,20.623366,0,0.0
+2000년대,hiphop,53,4,46.492609,10,18.867925
+2000년대,j-pop&rock,41,3,23.684676,0,0.0
+2000년대,jazz_cool (old),18,1,38.811546,0,0.0
+2000년대,jazz_electronic_future_experimental,8,1,26.561539,0,0.0
+2000년대,jazz_modal_and_postbop,55,5,18.226733,0,0.0
+2000년대,jazz_modern,65,6,29.456849,2,3.076923
+2000년대,jazz_smooth_swing_souljazz (old),33,2,2.660382,0,0.0
+2000년대,jazzhiphop,70,5,47.776497,16,22.857143
+2000년대,korean_buddhism_pop,10,1,24.102713,0,0.0
+2000년대,korean_classicical,46,4,23.180826,1,2.173913
+2000년대,korean_electronica_house_trance_lounge_synthpop,81,6,38.82663,4,4.938272
+2000년대,korean_folk,78,6,16.008723,0,0.0
+2000년대,korean_folk_modern(singer-songwriter),126,11,17.989598,4,3.174603
+2000년대,korean_hiphop,92,5,47.653792,28,30.434783
+2000년대,korean_indie_etc,20,2,23.140736,0,0.0
+2000년대,korean_jazz,40,2,30.19978,1,2.5
+2000년대,korean_metal(core),16,1,41.371432,0,0.0
+2000년대,korean_pop,270,20,32.351343,12,4.444444
+2000년대,korean_pop_old,112,10,32.582617,10,8.928571
+2000년대,korean_rock,395,29,30.263407,10,2.531646
+2000년대,korean_rock_old,10,1,24.744402,0,0.0
+2000년대,metal&grind,22,2,40.974052,0,0.0
+2000년대,modern_folk(singer-songwriter),164,16,23.821115,12,7.317073
+2000년대,neo-classical&modern_classical,27,2,18.983535,2,7.407407
+2000년대,newage&easy_listening,38,3,31.815451,0,0.0
+2000년대,noise&minimalism,44,5,64.123641,29,65.909091
+2000년대,pop&rnb,109,5,34.387551,7,6.422018
+2000년대,pop_or_soul_old,17,1,28.7644,0,0.0
+2000년대,postrock&mathrock,189,19,36.986105,34,17.989418
+2000년대,prog_or_psyche(excluding_folk),218,21,21.010509,7,3.211009
+2000년대,prog_or_psyche_germany,63,6,20.855918,0,0.0
+2000년대,rock,37,3,32.160444,1,2.702703
+2000년대,rock_indie,22,2,38.451985,0,0.0
+2000년대,rock_old,108,5,21.464192,0,0.0
+2000년대,stoner-rock,40,4,26.808789,0,0.0
+2000년대,synthpop&new_wave&some_indie_pop,12,1,22.289503,0,0.0
+2000년대,triphop&downtempo,88,7,26.717399,4,4.545455
+2010년대,OST,145,8,35.248664,24,16.551724
+2010년대,OST(anime),269,19,30.608622,20,7.434944
+2010년대,OST(games),291,10,44.17292,42,14.43299
+2010년대,blues,96,3,6.468612,0,0.0
+2010년대,dnb_or_breakcore_or_chiptune,25,3,50.942557,8,32.0
+2010년대,dubstep_or_xxx_bass,11,1,56.525065,5,45.454545
+2010년대,electronica_IDM_ambient,292,28,38.057598,67,22.945205
+2010년대,electronica_house_trance,5,2,37.829369,2,40.0
+2010년대,folk_old,9,1,25.421202,0,0.0
+2010년대,hiphop,57,5,54.234141,18,31.578947
+2010년대,j-pop&rock,127,7,23.207132,1,0.787402
+2010년대,j-singer-songwriter,96,7,30.431357,2,2.083333
+2010년대,jazz_modal_and_postbop,26,3,27.789606,0,0.0
+2010년대,jazz_modern,48,3,40.782137,6,12.5
+2010년대,korean_citypop,13,2,34.188643,0,0.0
+2010년대,korean_classicical,35,4,33.221988,1,2.857143
+2010년대,korean_electronica_house_trance_lounge_synthpop,109,11,38.284854,9,8.256881
+2010년대,korean_folk,34,3,21.964813,0,0.0
+2010년대,korean_folk_modern(singer-songwriter),132,14,23.529002,2,1.515152
+2010년대,korean_hiphop,97,14,48.727737,26,26.804124
+2010년대,korean_idol_pop,18,2,33.685806,0,0.0
+2010년대,korean_indie_etc,68,7,25.428734,0,0.0
+2010년대,korean_jazz,11,1,28.267223,1,9.090909
+2010년대,korean_k-ballads,10,2,32.881115,0,0.0
+2010년대,korean_pop,92,10,25.616631,0,0.0
+2010년대,korean_pop_old,10,1,22.824642,0,0.0
+2010년대,korean_rock,142,18,28.914328,3,2.112676
+2010년대,metal&grind,55,5,26.24236,2,3.636364
+2010년대,modern_folk(singer-songwriter),62,5,24.786901,7,11.290323
+2010년대,neo-classical&modern_classical,36,3,18.896261,0,0.0
+2010년대,neo-soul,16,1,50.794403,6,37.5
+2010년대,noise&minimalism,36,3,56.28169,18,50.0
+2010년대,pop&rnb,99,8,49.473944,25,25.252525
+2010년대,pop_or_soul_old,8,1,22.04071,0,0.0
+2010년대,postrock&mathrock,215,23,33.127537,16,7.44186
+2010년대,prog_or_psyche(excluding_folk),51,6,26.077581,3,5.882353
+2010년대,prog_or_psyche_germany,41,2,25.381904,1,2.439024
+2010년대,rock,68,4,28.464798,0,0.0
+2010년대,rock_indie,9,1,59.502979,5,55.555556
+2010년대,rock_old,21,2,21.830147,0,0.0
+2010년대,shoegazing-rock_ambient-pop,32,5,26.563153,0,0.0
+2010년대,stoner-rock,56,9,42.76212,4,7.142857
+2010년대,synthpop&new_wave&some_indie_pop,143,9,46.286362,24,16.783217
+2010년대,triphop&downtempo,45,3,28.10284,0,0.0
+2010년대,world_or_ethnic,24,2,20.27782,0,0.0
+2020년대,OST(anime),162,12,29.517887,10,6.17284
+2020년대,OST(games),109,3,36.417419,6,5.504587
+2020년대,blues,14,1,21.664736,0,0.0
+2020년대,dnb_or_breakcore_or_chiptune,118,5,68.666843,84,71.186441
+2020년대,dubstep_or_xxx_bass,55,3,58.976492,24,43.636364
+2020년대,electronica_IDM_ambient,12,1,15.246445,0,0.0
+2020년대,electronica_house_trance,10,1,74.739058,9,90.0
+2020년대,hiphop,37,3,67.879944,25,67.567568
+2020년대,j-singer-songwriter,39,3,40.100709,0,0.0
+2020년대,jazz_modern,13,1,33.381156,1,7.692308
+2020년대,korean_citypop,43,4,34.224169,0,0.0
+2020년대,korean_folk,11,1,26.708136,0,0.0
+2020년대,korean_folk_modern(singer-songwriter),5,1,29.417048,0,0.0
+2020년대,korean_hiphop,26,2,58.987819,13,50.0
+2020년대,korean_indie_etc,29,3,25.585281,0,0.0
+2020년대,korean_pop,14,1,30.427849,0,0.0
+2020년대,korean_rock,10,4,22.559836,0,0.0
+2020년대,postrock&mathrock,20,2,35.223459,1,5.0
+2020년대,rock,11,1,27.372892,0,0.0
+2020년대,vaporwave,11,2,51.060006,3,27.272727
+연도 미상,OST(games),1,1,13.766912,0,0.0
+연도 미상,dubstep_or_xxx_bass,1,1,58.757764,0,0.0
+연도 미상,j-singer-songwriter,2,1,48.143501,0,0.0
+연도 미상,korean_citypop,3,1,28.140287,0,0.0
+연도 미상,korean_electronica_house_trance_lounge_synthpop,1,1,29.205882,0,0.0
+연도 미상,korean_k-ballads,4,2,41.45203,1,25.0
+연도 미상,korean_pop,2,2,28.437639,0,0.0
+연도 미상,korean_pop_old,5,2,16.136183,0,0.0
+연도 미상,korean_trot,1,1,28.066856,0,0.0
+연도 미상,lo-fi (2019~),1,1,34.250736,0,0.0
+연도 미상,modern_folk(singer-songwriter),2,1,48.433598,0,0.0
+연도 미상,pop&rnb,1,1,16.255419,0,0.0
+연도 미상,pop_or_soul_old,1,1,17.879933,0,0.0
+연도 미상,rock,2,2,42.578485,0,0.0
+연도 미상,rock_old,1,1,20.926919,0,0.0

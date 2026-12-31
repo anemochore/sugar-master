@@ -4,6 +4,18 @@ import { clamp, floorDb, quantile, robustLimit, runs, sortedQuantile } from "../
 
 const sum = values => values.reduce((a, b) => a + b, 0);
 export const TONE_REVIEW_SCORE = 5;
+export const LOCAL_EQ_MIN_DBFS = -62;
+export const LOCAL_EQ_MAX_GAIN_DB = 2;
+export const STEP_MIN_CHANGE_DB = 6;
+
+export function localEqTargets(event, sampleRate) {
+  const step = event.spectralStep;
+  if (!step) return [];
+  return event.detailBands.filter(band => band.lowHz < step.highHz && band.highHz > step.lowHz &&
+    band.highHz < sampleRate / 2 && band.afterDbfs > LOCAL_EQ_MIN_DBFS &&
+    Math.sign(band.changeDb) === Math.sign(step.medianChangeDb));
+}
+
 export const hasToneChange = event => event.rawScore > 0;
 const TIMESCALES = [.4, .8];
 const SPATIAL = ["width", "balanceDb", "correlation"];
@@ -160,10 +172,10 @@ function spectralStep(shared, time, duration) {
   if (retained < .08) return null;
   let best = null;
   for (const sign of [-1, 1]) {
-    for (const [a, b] of runs(delta.map((d, i) => active[i] && d * sign >= 6 && d * sign <= 30))) {
+    for (const [a, b] of runs(delta.map((d, i) => active[i] && d * sign >= STEP_MIN_CHANGE_DB && d * sign <= 30))) {
       const lowHz = octave[a][1], highHz = octave[b - 1][2], octaves = Math.log2(highHz / lowHz);
       const contrast = quantile(delta.slice(a, b).map(d => sign * d), .5);
-      const score = 10 * clamp((octaves - 2) / 2.5, 0, 1) ** 2 * clamp((contrast - 6) / 10, 0, 1) *
+      const score = 10 * clamp((octaves - 2) / 2.5, 0, 1) ** 2 * clamp((contrast - STEP_MIN_CHANGE_DB) / 10, 0, 1) *
         Math.min(1, retained / .25);
       if (score > (best?.score ?? 0)) best = { score, direction: sign < 0 ? "drop" : "rise",
         lowHz, highHz, octaves, medianChangeDb: sign * contrast, retainedEnergyRatio: retained };

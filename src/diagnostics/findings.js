@@ -1,12 +1,15 @@
+import { localEqTargets, LOCAL_EQ_MAX_GAIN_DB, STEP_MIN_CHANGE_DB } from "../analyzers/discontinuity.js";
 import { advice, bassReview } from "../i18n/index.js";
 import { num, peakReviewMessage } from "../i18n/format.js";
 import { levelerCandidateEvidence } from "../analyzers/leveler.js";
 
-export const POLICY_VERSION = "conservative-5";
+export const POLICY_VERSION = "conservative-7";
 
 export const THRESHOLDS = Object.freeze({
   clipRunSevereMs: 5, repeatedClipEvents: 8, subsonicToBassDb: -18,
-  bassListeningReviewRatio: .35, stereoBassLossDb: -2, heavyCompressionDr: 5, severeDiscontinuity: 8,
+  // Optional listening prompt only. See BASS_EQ.md for the distribution and rationale.
+  bassListeningReviewRatio: .60,
+  stereoBassLossDb: -2, heavyCompressionDr: 5, severeDiscontinuity: 8,
 });
 
 export const BASS_REVIEW_GAIN_DB = -1;
@@ -20,6 +23,20 @@ const whole = analysis => ({ startSec: 0, endSec: analysis.info.durationSec });
 function finding(id, type, { severity, confidence, repairability, range, reasons, message, sourceId }) {
   return { id: id ?? type, type, severity, confidence, repairability, range, reasons, message, sourceId: sourceId ?? null,
     requiresListening: confidence !== "measured" };
+}
+
+// The detector uses non-overlapping octave bands. Estimate the share of the
+// drop eligible for EQ, not the filter response or the probability of damage.
+function sourceReviewForDrop(event, sampleRate) {
+  const step = event.spectralStep;
+  if (!step || step.direction !== "drop" || event.rawScore < THRESHOLDS.severeDiscontinuity ||
+      -step.medianChangeDb - LOCAL_EQ_MAX_GAIN_DB < STEP_MIN_CHANGE_DB) return null;
+  const eligible = localEqTargets(event, sampleRate).reduce((width, band) =>
+    width + Math.log2(Math.min(step.highHz, band.highHz) / Math.max(step.lowHz, band.lowHz)), 0);
+  const coverage = eligible / Math.log2(step.highHz / step.lowHz);
+  if (!(coverage < .5)) return null;
+  return advice.sourceDrop(Math.round(step.lowHz), Math.round(step.highHz),
+    (-step.medianChangeDb).toFixed(2), (coverage * 100).toFixed(1), LOCAL_EQ_MAX_GAIN_DB);
 }
 
 export function makeFindings(analysis) {
@@ -38,11 +55,12 @@ export function makeFindings(analysis) {
       message: advice.near_full_scale }));
   }
   for (const event of discontinuities.filter(x => x.anomalyLevel === "high")) {
+    const sourceReview = sourceReviewForDrop(event, analysis.info.sampleRate);
     results.push(finding(event.id, "spectral_discontinuity", {
-      severity: event.rawScore >= THRESHOLDS.severeDiscontinuity ? "moderate" : "minor",
-      confidence: event.confidence, repairability: "partial", range: event.affectedRange,
-      reasons: ["LOCAL_SPECTRAL_STEP", "AFFECTED_END_UNCONFIRMED"], sourceId: event.id,
-      message: advice.spectral_discontinuity,
+      severity: sourceReview ? "severe" : event.rawScore >= THRESHOLDS.severeDiscontinuity ? "moderate" : "minor",
+      confidence: event.confidence, repairability: sourceReview ? "notRepairable" : "partial", range: event.affectedRange,
+      reasons: ["LOCAL_SPECTRAL_STEP", "AFFECTED_END_UNCONFIRMED", ...(sourceReview ? ["DROP_BEYOND_LOCAL_EQ"] : [])], sourceId: event.id,
+      message: sourceReview ?? advice.spectral_discontinuity,
     }));
   }
   for (const click of noise.clicks) results.push(finding(click.id, "impulse", {
@@ -100,11 +118,13 @@ export function assessFeasibility(analysis, policy = {}) {
   const findings = analysis.findings;
   const irreparable = findings.filter(x => x.repairability === "notRepairable");
   const improvements = findings.filter(x => x.repairability === "repairable" && x.confidence !== "review");
-  const sourceRevision = irreparable.some(x => x.severity === "severe" && x.confidence === "measured");
+  const revisionBasis = irreparable.filter(x => x.severity === "severe" &&
+    (x.confidence === "measured" || x.reasons?.includes("DROP_BEYOND_LOCAL_EQ")));
+  const sourceRevision = revisionBasis.length > 0;
   const constrained = irreparable.length || findings.some(x => x.severity === "moderate" && x.repairability === "partial");
   const status = sourceRevision ? "source_revision_recommended" : constrained ? "limited_improvement" :
     improvements.length ? "mastering_recommended" : "good";
-  const basis = sourceRevision ? irreparable.filter(x => x.severity === "severe") :
+  const basis = sourceRevision ? revisionBasis :
     constrained ? findings.filter(x => x.severity === "moderate" || x.repairability === "notRepairable") : improvements;
   return {
     status, sourceType, policyVersion: POLICY_VERSION, findingIds: basis.map(x => x.id),

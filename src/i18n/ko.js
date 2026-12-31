@@ -132,9 +132,17 @@ export const sources = {
 
 export const usage = [
   "사용법",
-  '  deno task analyze [--source-type <유형>] <파일, 폴더 또는 패턴> [...]',
-  '  deno task master [-s <유형>] [--denoise weak|medium|strong|all] [--out-dir <폴더>] <입력> [...]',
-  "  master는 엔진의 기본 선택만 적용해. --denoise를 지정하면 고역 잡음성 성분 완화만 적용해.",
+  '  deno task analyze [옵션] <파일, 폴더 또는 패턴> [...]',
+  '  deno task master [옵션] <입력> [...]',
+  "  --preset <설정 또는 웹 보고서.json>  --json  --out-dir <폴더>",
+  "  --target <LUFS|keep>  --true-peak <dBTP>  --limiter off|suggest|auto",
+  "  --eq bass=-1  (bass, lowMid, highMid, high)  --width 0.8~1.2",
+  "  --texture dynamic|wiener|subtract|static  --bit-depth 16|24|32",
+  "  --apply <유형 또는 ID[:강도]>  --skip <유형 또는 ID>  --no-defaults",
+  "  --bands four|seven|detail  --curve weak|medium|strong  analyze --listen 시작초:끝초",
+  "  master 전용  --output-report  --compare raw|matched  --range 시작초:끝초",
+  "  옵션이 없으면 기본 선택만 적용해. JSON 예시는 CLI.md에서 확인해.",
+  "  실험용 --denoise weak|medium|strong|all 옵션은 고역 잡음성 성분 완화만 적용해. 자세한 내용은 DENOISE.md에 있어.",
   "  all은 원본에서 약, 중, 강을 각각 비교해. 원본과 기존 결과를 덮어쓰지 않아.",
   "  -s, --source-type <유형>  모든 입력 파일에 적용해. 기본값은 unknown이야.",
   ...Object.entries(sources).map(([value, label]) =>
@@ -147,7 +155,8 @@ export const cli = {
   invalidDenoise: "--denoise에는 weak, medium, strong, all 중 하나만 지정해.",
   invalidDirectory: "--out-dir 뒤에 저장 폴더를 한 번만 지정해.",
   masterMode: (s) => s ? "고역 잡음성 성분 완화만 적용 (experimental) / " + strengths[s] : "기본 선택으로 마스터링",
-  noDefaults: "기본 선택된 보정이 없어. WAV는 저장하지 않았어.",
+  selectedMode: n => "마스터링 / 선택한 보정 " + n + "개",
+  noDefaults: "선택된 보정이 없어. WAV는 저장하지 않았어.",
   unavailable: "이 음원은 고역 잡음성 성분 완화를 지원하지 않아. WAV는 저장하지 않았어.",
   bypassed: "적용된 보정이 없어. WAV는 저장하지 않았어.",
   verificationFailed: "처리 또는 검증에 실패해서 WAV를 저장하지 않았어.",
@@ -172,16 +181,23 @@ export const cli = {
   input: (path, sourceType) =>
     "입력 파일: " + path + "\n음원 유형: " + sourceType + " / " +
     sources[sourceType],
-  saved: (path) => "로그 저장 " + path,
+  saved: (path) => "보고서 저장 " + path,
 };
+export const toneAdvice = [
+  "이 시점 전후로 음색 차이가 커. 원본을 들어 보고 변화가 이어지는 구간을 확인해.",
+  "끊긴 악기 소리는 EQ로 되살릴 수 없어.",
+];
 export const advice = {
   sunoRemaster: "Suno에서 리마스터하면 마이크로 버스트 검토 후보가 줄어들 수 있어. Natural, Boost, Clarity 모두에서 감소하는 경향을 확인했어. 고역을 살리고 싶다면 Clarity를 먼저 추천해. 같은 프로필에서도 결과가 달라질 수 있으니 원곡과 비교해 들어 봐. 클릭음에 대한 효과는 아직 확인하지 못했어.",
   printed_clipping:
     "풀스케일에 붙어 평평해진 구간이 검출됐어. 게인을 낮춰도 이미 잘린 파형은 복원되지 않아.",
   near_full_scale:
     "풀스케일에 가까운 연속 피크가 있어. 같은 최대값이 반복되는 구간은 검출되지 않았어.",
-  spectral_discontinuity:
-    "이 시점 전후로 음색 차이가 커. 원본을 들어 보고 변화가 이어지는 구간을 확인해. 끊긴 악기 소리는 EQ로 되살릴 수 없어.",
+  spectral_discontinuity: toneAdvice.join(" "),
+  sourceDrop: (lo, hi, drop, share, limit) =>
+    lo + "–" + hi + " Hz에서 대역별 레벨이 중앙값 기준 " + drop + " dB 줄었어. " +
+    "국소 EQ 대상은 이 범위의 " + share + "%(옥타브 기준)이고 최대 증폭은 " + limit + " dB라 원래 음색을 되찾기 어려워. " +
+    "직접 들어 보고 의도한 변화가 아니라면 원본을 수정해.",
   impulse: "짧게 튀는 파형이 있어. 딱 하는 잡음인지 악기 타격음인지 들어 봐.",
   microburst:
     "음악적 타격음이나 발음도 검출될 수 있어. 실제로 잡음이 들리는 후보만 보정해.",
@@ -196,7 +212,7 @@ export const advice = {
 };
 export const bassReview = (gain, share, threshold) =>
   "저역 컷 청취 제안 " + gain + " / 모노 전체 에너지 중 120 Hz 미만 비중 " + share +
-  " (" + threshold + " 초과 시 보정을 제안함)";
+  " (" + threshold + " 초과 시 보정을 제안함) / 저역을 줄였을 때 다른 악기가 더 잘 들리는지, 킥과 베이스의 힘은 유지되는지 비교해 봐.";
 export const peakReview = (frequency, gain, difference, matching, total) =>
   "청취 제안 " + frequency + " / " + gain + " / 양옆보다 평균 " + difference +
   " 높음 (" + matching + " / " + total + "구간)";
@@ -300,7 +316,7 @@ export const reasons = {
   LOCAL_HIGH_FREQUENCY_RESIDUAL: "앞뒤보다 고역이 잠깐 튀는 구간",
   SPECTRAL_BALANCE_CHANGE: sectionTitles["local-tone"],
   EXPLICIT_RANGE: "선택한 보정 범위",
-  RESIDUAL_ENERGY_AVAILABLE: "보정할 대역에 소리가 남아 있어.",
+  RESIDUAL_ENERGY_AVAILABLE: "원곡에서 음색 변화가 검출된 시점 직후의 대역 레벨이 국소 EQ 보정 기준을 충족해.",
   AFFECTED_RANGE_OR_RESIDUAL_UNCONFIRMED: "보정 범위 또는 보정할 대역 미확인",
   LOCAL_LEVEL_EXCURSION: sectionTitles.leveler,
   EXCESS_SUBSONIC_ENERGY: "20 Hz 아래 에너지가 큼",
@@ -344,6 +360,11 @@ export const text = {
   correctionCount: (n) => "보정 후보 " + n + "개",
   candidates: (n) => n ? n + "개 후보" : "탐지된 후보가 없어.",
   verified: "음량 및 피크 검증",
+  detailSpectrum: "상세 주파수별 에너지",
+  curveGain: "게인 곡선 (상대)",
+  curveScale: "곡선 표시 범위",
+  curvePreview: (strength, count) => "레벨러 미리보기 / " + strength + " / " + count + "구간",
+  levelHistory: "음량 흐름 (상대)",
   masteringResult: "마스터링 결과",
   applied: "실제 적용 범위",
   noVerification: "검증 결과가 없어.",
@@ -360,6 +381,9 @@ export const text = {
   average: "평균 감쇠",
   boost: "최대 증가",
   width: "폭 배율",
+  localEqEvidence: (at, threshold) =>
+    "원곡에서 음색 변화가 검출된 " + at + " 직후에 다음 대역이 국소 EQ 적용을 위한 레벨 기준(" + threshold + " 초과)을 충족해.",
+  localEqBand: (low, high, level) => low + "–" + high + " Hz 대역: " + level,
   estimated: (gain, lufs) => "예상 게인 " + gain + " / 예상 " + lufs,
   levelContrast: (amount, louder) =>
     "앞뒤보다 " + amount + (louder ? " 이상 큼" : " 이상 작음"),
@@ -389,7 +413,7 @@ export const text = {
   proposalHeaders: ["보정", "범위", "상태", "보정 근거와 설정"],
   comparison: "곡 전체 전후 측정값",
   comparisonHeaders: ["측정값", "원본", "출력", "변화", "판정"],
-  sourceSetting: (source) => "음원 유형 (" + source + ")",
+  sourceSetting: (source) => "음원 유형: " + source,
   source: "음원 유형",
   goal: "기본 목표 음량",
   keep: "원본 유지",

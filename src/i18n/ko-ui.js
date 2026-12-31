@@ -48,7 +48,7 @@ export const ui = {
   band: "대역",
   energyDelta: "에너지 변화",
   evidence: "변화 근거",
-  noBand: "보정 가능한 잔류 대역이 확인되지 않았어.",
+  noBand: "원곡에서 음색 변화가 검출된 시점 직후에 국소 EQ 보정 조건을 충족한 대역이 없어.",
   listenSuggestion: "제안 구간 듣기",
   usingSuggestion: "제안 구간 사용 중",
   useSuggestion: "제안 구간 사용",

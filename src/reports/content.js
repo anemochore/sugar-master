@@ -1,3 +1,4 @@
+import { TEM_HIGH_RES_FREQUENCIES } from "../../vendor/ems-residual.js";
 import { burstGroups } from "./burst-groups.js";
 import { levelerCandidates } from "../mastering/advisor.js";
 import { bassReviewMessage } from "../diagnostics/findings.js";
@@ -14,6 +15,7 @@ import {
   reportLabels,
   sectionTitles,
   textureMethods,
+  toneAdvice,
   skipped,
   sources,
   strengths,
@@ -24,6 +26,7 @@ import {
   changeDescription,
   detectionRanges,
   estimatedGain,
+  localEqEvidence,
   findingLine,
   hasAdjustableStrength,
   interval,
@@ -45,7 +48,11 @@ const join = (...parts) => parts.filter(Boolean).join(" / ");
 const label = (key, value) => key + " " + value;
 const metrics = (block, ...keys) =>
   join(...keys.map((key) => metric(key, block)));
-const section = (title, lines = [], headers, rows) => ({
+// Give both renderers complete, semantic rows. A detail is never a wrapped fragment.
+const group = (summary, ...details) => ({ summary, details: details.filter(Boolean) });
+const guidance = message => group("", ...message.split(/(?<=\.) +/));
+const section = (title, lines = [], headers, rows, extra) => ({
+  ...extra,
   title,
   lines,
   headers,
@@ -54,7 +61,7 @@ const section = (title, lines = [], headers, rows) => ({
 
 const heading = (title, lines = []) => ({ title, lines, major: true });
 
-function analysisSections(analysis, title, leveler, source) {
+function analysisSections(analysis, title, leveler, source, view) {
   const {
     info,
     loudness,
@@ -71,11 +78,12 @@ function analysisSections(analysis, title, leveler, source) {
     findings.filter((f) => keys.includes(f.type)).map((f) => {
       if (f.type === "bass_balance_review") {
         const message = bassReviewMessage(spectrum.lowEndReliance);
-        return findingLine({ ...f, message }, analysis);
+        return findingLine({ ...f, message }, analysis, true);
       }
-      return findingLine(f, analysis);
+      return findingLine(f, analysis, true);
     });
-  const bands = spectrum.displayBands.map((b) => [
+  const display = view.bands === "seven" ? spectrum.bhBands : spectrum.displayBands;
+  const bands = display.map((b) => [
     (b.label ?? names[b.id] ?? b.id) + " (" + b.lowHz + "–" +
       (b.effectiveHighHz ?? b.highHz) + " Hz)",
     join(
@@ -91,9 +99,13 @@ function analysisSections(analysis, title, leveler, source) {
       sectionTitles.frequency,
       analysisOnly ? [] : notes("bass_balance_review", "persistent_band_peak"),
       [text.band, text.energy],
-      bands,
+      bands, { spectrum: display },
     ),
   ];
+  if (view.bands === "detail") {
+    blocks.push(section(text.detailSpectrum, [], ["Hz", "dBFS"],
+      spectrum.referenceGrid.densityDb.map((db, i) => [num(TEM_HIGH_RES_FREQUENCIES[i]), num(db)])));
+  }
   const noiseLines = [];
   if (analysis.settings.noise !== false) {
     for (
@@ -102,67 +114,51 @@ function analysisSections(analysis, title, leveler, source) {
         ["microburst", noise.bursts, (n) => text.reviewCount(n, burstGroups(noise.bursts).length)],
       ]
     ) {
-      noiseLines.push(text.labeled(noiseFindingLabels[key][0], count(events.length)));
-      if (events.length) noiseLines.push(advice[key]);
+      const summary = text.labeled(noiseFindingLabels[key][0], count(events.length));
+      noiseLines.push(events.length ? group(summary, advice[key]) : summary);
       for (const event of events) {
-        noiseLines.push(
-          join(interval(event.range), ...noiseEvidence(event, info.channels)),
-        );
+        const [score, ...details] = noiseEvidence(event, info.channels);
+        noiseLines.push(group(join(interval(event.range), score), ...details));
       }
     }
   }
   const remaster = sunoNoiseAdvice(analysis, source);
-  if (remaster) noiseLines.push(remaster);
+  if (remaster) noiseLines.push(guidance(remaster));
   blocks.push(section(sectionTitles.noise, noiseLines));
 
   // The selected source policy determines which leveler segments can actually be proposed.
   const levelLines = leveler
     ? [text.labeled(types.leveler, text.correctionCount(leveler.length))]
     : notes("level_variation");
-  if (leveler?.length) levelLines.push(advice.level_variation);
+  if (leveler?.length) levelLines.push(guidance(advice.level_variation));
   if (levelLines.length) {
     blocks.push(section(sectionTitles.leveler, levelLines));
   }
 
+  if (view.curve && analysis.leveler?.curves?.[view.curve]) {
+    const segments = analysis.leveler.segments[view.curve];
+    blocks.push(section(text.curvePreview(strengths[view.curve], segments.length),
+      segments.map(s => interval(s.range)), undefined, undefined, { curve: analysis.leveler.curves[view.curve] }));
+  }
   const review = discontinuities.filter((event) => event.anomalyLevel === "high");
   const changes = [text.reviewChanges(review.length, TONE_REVIEW_SCORE)];
   const others = discontinuities.filter((e) => e.anomalyLevel !== "high");
-  for (const event of review) {
-    changes.push(
-      join(
-        labelDetection(event),
-        changeScores(event),
-        changeDescription(event),
-      ),
+  function change(event, primary) {
+    return group(
+      join(primary ? labelDetection(event) : time(event.timeSec, 3), changeScores(event)),
+      changeDescription(event),
       detectionRanges(event),
-      join(
-        ...event.displayBands.map((b) =>
-          label(names[b.id] ?? b.id, signed(b.changeDb))
-        ),
-      ),
+      primary && join(...event.displayBands.map(b => label(names[b.id] ?? b.id, signed(b.changeDb)))),
+      !analysisOnly && event.rangeSuggestion && suggestedRange(event.rangeSuggestion),
     );
-    if (!analysisOnly && event.rangeSuggestion) {
-      changes.push(
-        suggestedRange(event.rangeSuggestion),
-      );
-    }
   }
-  if (review.length) changes.push(advice.spectral_discontinuity);
+  for (const event of review) changes.push(change(event, true));
+  if (review.length) changes.push(group("", ...toneAdvice));
   if (others.length) changes.push(text.referenceChanges(others.length, TONE_REVIEW_SCORE));
-  for (const event of others) {
-    changes.push(
-      join(
-        time(event.timeSec, 3),
-        changeScores(event),
-        changeDescription(event),
-        detectionRanges(event),
-        !analysisOnly && event.rangeSuggestion && suggestedRange(event.rangeSuggestion),
-      ),
-    );
-  }
+  for (const event of others) changes.push(change(event, false));
   blocks.push(
     section(sectionTitles.persistent, noise.dynamicEq?.methods && noise.dynamicEq.range
-      ? Object.entries(textureMethods).flatMap(([key, name]) => [name, ...dynamicEqEvidence(noise.dynamicEq.methods[key])])
+      ? Object.entries(textureMethods).map(([key, name]) => group(name, ...dynamicEqEvidence(noise.dynamicEq.methods[key])))
       : dynamicEqEvidence(noise.dynamicEq)),
     section(sectionTitles["local-tone"], changes),
     section(sectionTitles.subsonic, [
@@ -199,7 +195,7 @@ function analysisSections(analysis, title, leveler, source) {
         "dcOffsetDbfs",
       ),
       ...notes("printed_clipping", "near_full_scale"),
-    ]),
+    ], undefined, undefined, { timeline: loudness.momentary }),
   );
   return blocks;
 }
@@ -212,8 +208,17 @@ function proposalRow(op, selection, hasPlan, channels) {
     : !hasPlan && op.selectedByDefault
     ? text.defaultSelection
     : text.unselected;
-  const details = op.reasonCodes.map((code) => reasons[code] ?? code);
+  const details = op.reasonCodes.flatMap((code) => {
+    if (code === "RESIDUAL_ENERGY_AVAILABLE") return localEqEvidence(p);
+    if (code === "AFFECTED_RANGE_OR_RESIDUAL_UNCONFIRMED" && p.bands?.length) {
+      return [text.noRange, ...localEqEvidence(p)];
+    }
+    return reasons[code] ?? code;
+  });
   switch (op.type) {
+    case "dynamic_eq":
+      details.push(textureMethods[p.method]);
+      break;
     case "equalizer":
       details.push(label(names[p.bandId] ?? p.bandId, signed(p.gainDb)));
       break;
@@ -235,7 +240,7 @@ function proposalRow(op, selection, hasPlan, channels) {
       details.push(levelContrast(p.evidence[strength]));
       break;
     case "local_spectral_correction":
-      details.unshift(label(text.detected, time(p.eventTimeSec, 3)));
+      if (!p.bands?.length) details.unshift(label(text.detected, time(p.eventTimeSec, 3)));
       break;
   }
   if (hasAdjustableStrength(op.type)) {
@@ -247,26 +252,27 @@ function proposalRow(op, selection, hasPlan, channels) {
     types[op.type],
     op.scope === "global" ? text.full : interval(selection?.range ?? op.range),
     join(state, op.requiresReview && text.listen),
-    join(...details),
+    details.filter(Boolean),
   ];
 }
 
-export function appliedRow(op, comparison, channels) {
+export function appliedRow(op, comparison, channels, structured = false) {
   if (!op.applied) {
-    return [types[op.type], "—", text.skipped(skipped[op.reason] ?? op.reason)];
+    const reason = text.skipped(skipped[op.reason] ?? op.reason);
+    return [types[op.type], "—", structured ? [reason] : reason];
   }
   const s = op.actualSettings;
-  const details = [
+  const details = [join(
     op.type === "dynamic_eq" && textureMethods[s.method],
     hasAdjustableStrength(op.type) && strengths[op.strength],
     text.apply,
-  ];
+  )];
   for (const filter of s.filters ?? []) {
     if (filter.frequencyHz != null) {
-      details.push(
+      details.push(join(
         label(text.eq, num(filter.frequencyHz, "Hz", 0)),
         label(text.gain, signed(filter.gainDb)),
-      );
+      ));
     }
     if (filter.cutoffHz != null) {
       details.push(label(text.cutoff, num(filter.cutoffHz, "Hz", 1)));
@@ -317,7 +323,7 @@ export function appliedRow(op, comparison, channels) {
       details.push(label(description, amount));
     }
   }
-  return [types[op.type], interval(op.actualRange), join(...details)];
+  return [types[op.type], interval(op.actualRange), structured ? details : join(...details)];
 }
 
 export function comparisonRows(comparison) {
@@ -367,7 +373,7 @@ export const encodingLine = (e) =>
   );
 
 // Both renderers consume these structured sections. No parsing of translated text.
-export function reportSections(report) {
+export function reportSections(report, view = {}) {
   const {
     assessment,
     before,
@@ -386,20 +392,22 @@ export function reportSections(report) {
     blocks.push(section(text.labeled(text.assessment, judgments[assessment.status]), [
       text.basis(ids.size),
       ...(before?.findings ?? []).filter((f) => ids.has(f.id)).map((f) =>
-        findingLine(f, before)
+        findingLine(f, before, true)
       ),
-      ...[sunoNoiseAdvice(before, assessment.sourceType, assessment)].filter(Boolean),
+      ...[sunoNoiseAdvice(before, assessment.sourceType, assessment)].filter(Boolean).map(guidance),
       ...assessment.cautions.map((code) => issues[code] ?? code),
     ]));
   }
   if (before) {
     const leveler = proposal?.operations.filter((op) => op.type === "leveler");
-    blocks.push(...analysisSections(before, reportLabels.before, leveler, proposal?.policy.sourceType ?? assessment?.sourceType));
+    blocks.push(...analysisSections(before, reportLabels.before, leveler, proposal?.policy.sourceType ?? assessment?.sourceType, view));
   }
   if (proposal) {
-    const chosen = new Map(plan?.operations.map((op) => [op.id, op]));
+    const selections = plan?.operations ?? report.masteringSettings?.selections;
+    const chosen = new Map(selections?.map((op) => [op.id, op]));
+    const shown = [...proposal.operations, ...(proposal.manualOperations ?? []).filter(op => chosen.has(op.id))];
     const policy = proposal.policy;
-    const settings = join(
+    const settings = group(
       text.sourceSetting(sources[policy.sourceType] ?? sources.mastered),
       label(
         text.target,
@@ -409,11 +417,11 @@ export function reportSections(report) {
     );
     blocks.push(
       section(
-        text.proposals(proposal.operations.length),
+        text.proposals(shown.length),
         [settings],
         text.proposalHeaders,
-        proposal.operations.map((op) =>
-          proposalRow(op, chosen.get(op.id), !!plan, proposal.source.channels)
+        shown.map((op) =>
+          proposalRow(op, chosen.get(op.id), !!selections, proposal.source.channels)
         ),
       ),
     );
@@ -428,7 +436,7 @@ export function reportSections(report) {
         [],
         text.appliedHeaders,
         appliedOperations.map((op) =>
-          appliedRow(op, verification?.comparison, before?.info.channels)
+          appliedRow(op, verification?.comparison, before?.info.channels, true)
         ),
       ),
     );
@@ -436,13 +444,13 @@ export function reportSections(report) {
   if (after) {
     const policy = proposal?.policy ?? report.outputPolicy;
     const leveler = policy ? levelerCandidates(after, policy) : undefined;
-    blocks.push(...analysisSections(after, reportLabels.after, leveler));
+    blocks.push(...analysisSections(after, reportLabels.after, leveler, undefined, view));
   }
   if (verification) {
     blocks.push(
       heading(
         judgments[verification.status],
-        verification.issues.map(issueLine),
+        verification.issues.map(issue => group(judgments[issue.severity], issues[issue.code] ?? issue.code, issue.message)),
       ),
     );
     if (verification.target) {

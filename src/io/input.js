@@ -79,11 +79,19 @@ async function decodeWavPack(bytes, view, loadCodec) {
   }
   // Keep the WASM output buffer bounded even for album-length files.
   const { decoder } = await loadCodec("wv");
-  const stream = await decoder();
+  let stream = await decoder();
   try {
     let sampleRate, channels, written = 0;
-    let start = 0;
+    // The WASM reader retains compressed input across decode() calls.
+    // Rotate on complete mono/stereo block boundaries below its 32 MiB limit.
+    let start = 0, streamStart = 0;
     for (const end of blockEnds) {
+      if (start > streamStart && end - streamStart > 16 * 1024 * 1024 &&
+          view.getUint32(start + 20, true) > 0) {
+        stream.free();
+        stream = await decoder();
+        streamStart = start;
+      }
       const chunk = stream.decode(bytes.subarray(start, end));
       start = end;
       if (!chunk.channelData.length) continue;
@@ -104,7 +112,25 @@ async function decodeWavPack(bytes, view, loadCodec) {
   }
 }
 
+// Older tagging tools sometimes wrap native FLAC/WavPack in ID3.
+// Only accept declared tag boundaries immediately followed by a supported stream.
+function audioPayload(bytes) {
+  const tag = (at, name) => at >= 0 && at + name.length <= bytes.length &&
+    [...name].every((ch, i) => bytes[at + i] === ch.charCodeAt(0));
+  if (tag(0, "ID3") && bytes.length >= 10 && [2, 3, 4].includes(bytes[3])) {
+    if (bytes.subarray(6, 10).some(x => x >= 128)) throw new Error(cli.invalidAudio);
+    const length = bytes.subarray(6, 10).reduce((size, x) => size * 128 + x, 0);
+    const footer = bytes[3] === 4 && (bytes[5] & 16);
+    const end = 10 + length + (footer ? 10 : 0);
+    if (end > bytes.length || (footer && !tag(end - 10, "3DI"))) throw new Error(cli.invalidAudio);
+    if (tag(end, "fLaC") || tag(end, "wvpk")) bytes = bytes.subarray(end);
+  }
+  if (tag(0, "fLaC") && tag(bytes.length - 128, "TAG")) bytes = bytes.subarray(0, -128);
+  return bytes;
+}
+
 export async function decodeInput(bytes, loadCodec, options = {}) {
+  bytes = audioPayload(bytes);
   if (bytes.length < 4) throw new Error(cli.invalidAudio);
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   switch (view.getUint32(0)) {

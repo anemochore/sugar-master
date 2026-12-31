@@ -8,7 +8,7 @@ import { analyzeNoise, meetsBurstReviewLimits, screenClicks, spectralPersistence
 import { proposeMastering } from "../src/mastering/advisor.js";
 import { validatePlan } from "../src/mastering/plan.js";
 import { applyMastering } from "../src/mastering/processor.js";
-import { assessFeasibility } from "../src/diagnostics/findings.js";
+import { assessFeasibility, makeFindings } from "../src/diagnostics/findings.js";
 
 export const analysisCases = {
   spectralPersistenceRequiresTheSameBand() {
@@ -201,6 +201,25 @@ export const analysisCases = {
     const protectedAttack = await analyzeNoise(percussion);
     ok(protectedAttack.burstReview.detectedCount > 0 && protectedAttack.bursts.length === 0);
   },
+  async bassReviewIsStrictlyAboveSixtyPercentAndOptIn() {
+    const audio = tone({ seconds: 2, frequency: 80 });
+    const base = await analyze(audio, { noise: false });
+    for (const lowEndReliance of [.35, .411, .60, .6001, .624]) {
+      const analysis = { ...base, spectrum: { ...base.spectrum, lowEndReliance } };
+      analysis.findings = makeFindings(analysis);
+      const proposal = await proposeMastering(audio, analysis, null, { sourceType: "unknown" });
+      const op = proposal.operations.find(x => x.id === "eq-bass");
+      const review = analysis.findings.find(x => x.id === "bass_balance_review");
+      ok(Boolean(op) === (lowEndReliance > .60) && Boolean(op) === Boolean(review));
+      if (op) {
+        ok(!op.selectedByDefault && op.requiresReview && op.parameters.gainDb === -1);
+        ok(op.parameters.reviewRatio === .60 && review.message.includes("60% 초과"));
+      }
+      ok(!assessFeasibility(analysis).findingIds.includes("bass_balance_review"));
+    }
+    const manual = await proposeMastering(audio, base, null, { eqGains: { bass: .5 } });
+    ok(manual.operations.find(x => x.id === "eq-bass").parameters.gainDb === .5);
+  },
   async persistentNonBassPeaksAreOptionalTargetedCuts() {
     const source = tone({ seconds: 8.5 });
     const rate = source.sampleRate;
@@ -245,6 +264,24 @@ export const analysisCases = {
     ok(!unknown.operations.some(item => item.selectedByDefault));
     ok(original.operations.some(item => item.type === "normalize"));
     ok(before === JSON.stringify(analysis), "proposal mutated measurements");
+  },
+  async broadDropWithSparseEqTargetsPrioritizesSourceReview() {
+    const audio = tone({ seconds: 2 });
+    const base = await analyze(audio, { noise: false });
+    function review(score, change, highHz) {
+      const event = { id: "step", timeSec: 1, confidence: "singleScale", anomalyLevel: "high", rawScore: score,
+        spectralStep: { lowHz: 500, highHz: 16000, medianChangeDb: change, direction: change < 0 ? "drop" : "rise" },
+        detailBands: [{ lowHz: 500, highHz, afterDbfs: -40, changeDb: change }] };
+      const analysis = { ...base, discontinuities: [event] };
+      analysis.findings = makeFindings(analysis);
+      return assessFeasibility(analysis);
+    }
+    const result = review(9.32, -18, 1000);
+    ok(result.status === "source_revision_recommended" && result.findingIds.includes("step"));
+    ok(result.findings.find(f => f.id === "step").confidence === "singleScale");
+    ok(review(8, -18, 4000).status === "limited_improvement");
+    ok(review(9, 18, 1000).status === "limited_improvement");
+    ok(review(7.99, -18, 1000).status !== "source_revision_recommended");
   },
   async severeClippingIsNotTreatedAsARepairableGainIssue() {
     const src = tone({ seconds: 2 });

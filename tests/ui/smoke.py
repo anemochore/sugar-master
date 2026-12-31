@@ -138,7 +138,8 @@ def run(client, samples, downloads, dev, quick):
     client.click("retry-analysis")
     client.wait("$id('task-status').textContent.startsWith('음원 분석 완료')", "analysis without source")
     assert client.js("""!$id('source-hint').hidden && $id('source-type').value==='' &&
-        $id('assessment').dataset.status==='limited_improvement' &&
+        $id('assessment').dataset.status==='source_revision_recommended' &&
+        $id('assessment-reasons').textContent.includes('17.89 dB') &&
         $id('analysis-rows').textContent.includes('3:56.696') &&
         $id('row-group-microburst').textContent.includes('검토 후보 0개') &&
         !$id('analysis-rows').querySelector('[data-key$=":on"],[data-key=goal]') &&
@@ -236,8 +237,8 @@ def run(client, samples, downloads, dev, quick):
     client.click("clear-range")
     assert client.js(denoise_off)
     assert "검토 후보 0개" in summary_text.replace(" \u00b7 ", " / ")
-    assert client.js("""[...document.querySelectorAll('[data-key]')].find(x=>x.dataset.key==='eq:bass').value==='-1'""")
-    assert client.js("""[...document.querySelectorAll('[data-key]')].find(x=>x.dataset.key==='eq-bass:on').checked===false""")
+    assert client.js("""[...document.querySelectorAll('[data-key]')].find(x=>x.dataset.key==='eq:bass').value==='0'""")
+    assert client.js("""!document.querySelector('[data-key="eq-bass:on"]')""")
     assert client.js("document.querySelector('[id^=row-local-eq-] input[type=checkbox]').disabled")
     assert client.js("$id('analysis-rows').textContent.includes('청취 구간 제안 3:56.696–3:58.846')")
     client.js("""document.querySelector('[data-key$=":suggested-listen"]').click()""")
@@ -267,7 +268,7 @@ def run(client, samples, downloads, dev, quick):
         assert client.js("""[...document.querySelectorAll('[data-key]')].find(x=>x.dataset.key==='eq-bass:on').checked===false""")
         client.click("reset")
         client.wait("!$id('reset').disabled", "reset to engine defaults")
-        assert client.js("""[...document.querySelectorAll('[data-key]')].find(x=>x.dataset.key==='eq:bass').value==='-1'""")
+        assert client.js("""[...document.querySelectorAll('[data-key]')].find(x=>x.dataset.key==='eq:bass').value==='0'""")
         assert client.js("!document.querySelector('[id^=row-burst-] input[type=checkbox]')")
     assert client.js("$id('download-wav').disabled")
     assert client.js("[...document.querySelectorAll('[data-key]')].filter(x=>x.dataset.key.startsWith('eq:')).length===4")
@@ -280,9 +281,9 @@ def run(client, samples, downloads, dev, quick):
     client.click("log-raw")
     before_log = client.js("$id('dialog-body').textContent")
     for phrase in ["1 dB 이상 감쇠 예상 시간", "3:56.696", "음색 변화 점수 9.32점 (10점 만점)", "대표 구간",
-                   "저역 컷 청취 제안", "검토 후보 0개", "종합 판정: 제한적 개선 가능"]:
+                   "검토 후보 0개", "종합 판정: 원본 수정 권장", "17.89 dB"]:
         assert phrase in before_log and phrase in formatted_text, phrase
-    for phrase in ["고역 잡음성 성분 완화 (experimental)", "spectral_drop", "limited_improvement", "LOCAL_HIGH_FREQUENCY_RESIDUAL", "지속 고역 잔차"]:
+    for phrase in ["저역 컷 청취 제안", "고역 잡음성 성분 완화 (experimental)", "spectral_drop", "limited_improvement", "LOCAL_HIGH_FREQUENCY_RESIDUAL", "지속 고역 잔차"]:
         assert phrase not in before_log and phrase not in formatted_text, phrase
     client.click("copy-log")
     client.wait("$id('copy-status').textContent.length>0", "report copy")
@@ -293,12 +294,19 @@ def run(client, samples, downloads, dev, quick):
     client.click("download-log")
     before_json_path = downloads / "Meereslied.sugar-master.analysis.json"
     wait_until(before_json_path.is_file)
-    before = json.loads(before_json_path.read_text(encoding="utf-8"))["before"]
+    saved = json.loads(before_json_path.read_text(encoding="utf-8"))
+    assert saved["masteringSettings"]["policy"]["sourceType"] == "unknown"
+    assert saved["masteringSettings"]["selections"] == []
+    before = saved["before"]
     before_log_path = downloads / "Meereslied.sugar-master.analysis.log"
     wait_until(before_log_path.is_file)
     assert before_log_path.read_text(encoding="utf-8") == before_log
     client.change("#source-type", "suno_original")
-    client.wait("!$id('master').disabled && $id('target-summary').textContent.includes('-14')", "policy change")
+    client.wait("!$id('reset').disabled && $id('target-summary').textContent.includes('-14')", "policy change")
+    client.change('[data-key="eq:bass"]', -1)
+    client.wait("""!$id('reset').disabled && !!document.querySelector('[data-key="eq-bass:on"]')""", "manual bass EQ")
+    assert client.js("""!document.querySelector('[data-key="normalize:on"]').checked""")
+    client.js("""document.querySelector('[data-key="normalize:on"]').click()""")
     assert client.js("!$id('row-suno-remaster')")
     for op in client.js("""[...document.querySelectorAll('[data-key$=":on"]:checked')].map(x=>x.dataset.key)"""):
         if op != "normalize:on":
@@ -333,10 +341,8 @@ def run(client, samples, downloads, dev, quick):
     client.wait("!$id('reset').disabled && $id('limiter-proposal').textContent.includes('추가로 피크')", "unneeded limiter")
     assert client.js("permission.isConnected && savedResult.isConnected && savedWave.isConnected && $id('master').disabled && $id('result-note').textContent.includes('현재 설정')")
     client.change("[data-key=goal]", "-10")
-    client.wait("""!$id('reset').disabled && !!document.querySelector('[data-key="limiter:on"]')""", "limiter offered")
-    assert not client.js("""document.querySelector('[data-key="limiter:on"]').checked""")
-    client.js("""document.querySelector('[data-key="limiter:on"]').click()""")
-    assert client.js("""document.querySelector('[data-key="limiter:on"]').checked""")
+    client.wait("!$id('reset').disabled && $id('limiter-proposal').textContent.includes('원본 수정')", "source review first")
+    assert not client.js("""document.querySelector('[data-key="limiter:on"]') !== null""")
     client.js("document.querySelector('[data-key=allowLimit]').click()")
     client.wait("!$id('reset').disabled && !$id('limiter-proposal').textContent", "remove limiter")
     client.change("[data-key=goal]", "auto")
@@ -373,7 +379,7 @@ def run(client, samples, downloads, dev, quick):
     master_log = result_path.read_text(encoding="utf-8")
     output_log = output_path.read_text(encoding="utf-8")
     assert "마스터링 결과" not in before_log and "마스터링 결과" not in output_log
-    assert "-" * 60 + "\n마스터링 결과\n" + "-" * 60 in master_log
+    assert "═" * 88 + "\n  마스터링 결과\n" + "═" * 88 in master_log
     assert output_log[output_log.index("출력 분석") :].strip() in master_log
     report = json.loads(master_path.read_text(encoding="utf-8"))
     assert report["before"] == before, "Policy reevaluation changed the audio measurements"

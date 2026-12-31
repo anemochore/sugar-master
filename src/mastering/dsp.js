@@ -1,3 +1,4 @@
+import { LOCAL_EQ_MAX_GAIN_DB, LOCAL_EQ_MIN_DBFS } from "../analyzers/discontinuity.js";
 import { cooperate, sampleRange, timeRange, withChannels } from "../core/audio.js";
 import { clamp, floorDb, gain, mean, quantile } from "../core/math.js";
 import { biquad } from "../core/meters.js";
@@ -68,12 +69,12 @@ function localFilters(audio, op) {
     const frequencyHz = Math.sqrt(p.lowHz * p.highHz), q = clamp(frequencyHz / (p.highHz - p.lowHz), .25, 3);
     return [{ frequencyHz, q, gainDb: p.gainDb, coefficients: bell(audio.sampleRate, frequencyHz, q, p.gainDb) }];
   }
-  const estimates = p.bands.filter(b => b.afterDbfs > -62 && b.highHz < audio.sampleRate / 2);
+  const estimates = p.bands.filter(b => b.afterDbfs > LOCAL_EQ_MIN_DBFS && b.highHz < audio.sampleRate / 2);
   if (!estimates.length) return [];
   const lo = Math.min(...estimates.map(x => x.lowHz)), hi = Math.max(...estimates.map(x => x.highHz));
   const frequencyHz = Math.sqrt(lo * hi), q = clamp(frequencyHz / (hi - lo), .25, 4);
   const contrast = quantile(estimates.map(b => b.changeDb - p.levelChangeDb), .5);
-  const gainDb = clamp(-contrast * .25, -2 * amount, 2 * amount);
+  const gainDb = clamp(-contrast * .25, -LOCAL_EQ_MAX_GAIN_DB * amount, LOCAL_EQ_MAX_GAIN_DB * amount);
   return Math.abs(gainDb) < .2 ? [] : [{ frequencyHz, q, gainDb,
     coefficients: bell(audio.sampleRate, frequencyHz, q, gainDb) }];
 }

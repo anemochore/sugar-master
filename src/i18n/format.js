@@ -1,5 +1,7 @@
+import { LOCAL_EQ_MIN_DBFS } from "../analyzers/discontinuity.js";
 import {
   advice,
+  toneAdvice,
   boundary,
   changeTypes,
   findingSeverity,
@@ -15,6 +17,20 @@ export const num = (x, unit = "", digits = 2) =>
     ? x.toFixed(digits) + (unit && unit !== "%" ? " " : "") + unit
     : judgments.unavailable;
 export const signed = (x, unit = "dB") => (x > 0 ? "+" : "") + num(x, unit);
+export function localEqEvidence({ eventTimeSec, bands }) {
+  if (!bands?.length) return [];
+  const hz = (x) => Math.round(x).toLocaleString("ko-KR");
+  const dbfs = (x) => String(x).replace("-", "−") + " dBFS";
+  return [
+    text.localEqEvidence(time(eventTimeSec, 3), dbfs(LOCAL_EQ_MIN_DBFS)),
+    ...bands.map(({ lowHz, highHz, afterDbfs }) => {
+      const level = afterDbfs.toFixed(2);
+      // Avoid rounding a passing level down to the strict threshold.
+      return text.localEqBand(hz(lowHz), hz(highHz),
+        dbfs(Number(level) === LOCAL_EQ_MIN_DBFS ? afterDbfs : level));
+    }),
+  ];
+}
 export function subsonicReference(spectrum) {
   const band = spectrum.bhBands.find((b) => b.id === "sub_bass");
   return text.subReference + " " + num(band?.dbfs, "dBFS");
@@ -127,13 +143,33 @@ export const suggestedRange = (suggestion) =>
   (boundary[suggestion.stopReason] ?? text.unknown);
 export const estimatedGain = (p) =>
   text.estimated(signed(p.expectedGainDb), num(p.estimatedLufs, "LUFS"));
-export function findingLine(f, analysis) {
+export function findingLine(f, analysis, structured = false) {
   const event = f.type === "spectral_discontinuity" &&
     analysis?.discontinuities.find((e) => e.id === f.sourceId);
+  const sourceReview = f.reasons?.includes("DROP_BEYOND_LOCAL_EQ");
+  const message = sourceReview ? f.message : advice[f.type] ?? f.message;
+  if (structured) {
+    const details = [];
+    let summary = message;
+    if (event) {
+      summary = [labelDetection(event), changeScores(event)].join(" / ");
+      details.push(...(sourceReview ? message.split(/(?<=\.) +/) : toneAdvice));
+    } else if (f.type === "bass_balance_review" || f.type === "persistent_band_peak") {
+      const [proposal, ...evidence] = message.split(" / ");
+      summary = proposal;
+      details.push(evidence.join(" / "));
+    } else if (advice[f.type]) {
+      const [first, ...rest] = message.split(/(?<=\.) +/);
+      summary = first;
+      details.push(...rest);
+    }
+    if (f.range) details.push(interval(f.range));
+    return { summary, details: [...details, findingSeverity[f.severity]].filter(Boolean) };
+  }
   return [
     event && labelDetection(event),
     event && changeScores(event),
-    advice[f.type] ?? f.message,
+    message,
     findingSeverity[f.severity],
     f.range && interval(f.range),
   ].filter(Boolean).join(" / ");

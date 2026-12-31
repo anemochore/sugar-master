@@ -156,6 +156,7 @@ function selected() {
   });
 }
 function plan() {
+  reportCache = undefined;
   state.plan = undefined;
   state.planKey = undefined;
   state.planError = "";
@@ -665,6 +666,7 @@ async function changeFormat() {
   if (state.busy || desired === state.format) return;
   if (!state.result) {
     state.format = desired;
+    reportCache = undefined;
     render("controls");
     return;
   }
@@ -826,6 +828,7 @@ function reports() {
     assessment: state.assessment,
     proposal: state.proposal,
   });
+  if (state.proposal) before.masteringSettings = { policy: policy(), selections: selected(), bitDepth: state.format };
   reportCache = { before };
   if (state.result) {
     reportCache.master = state.result.report;

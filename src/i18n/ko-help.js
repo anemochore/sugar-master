@@ -1,8 +1,12 @@
+import { LOCAL_EQ_MAX_GAIN_DB, LOCAL_EQ_MIN_DBFS, STEP_MIN_CHANGE_DB } from "../analyzers/discontinuity.js";
 import { advice } from "./ko.js";
 
 export function sectionHelp(
   { THRESHOLDS, EQ_PEAK_REVIEW, BASS_REVIEW_GAIN_DB, TONE_REVIEW_SCORE, signed },
 ) {
+  const dropRule = "음색 변화가 " + THRESHOLDS.severeDiscontinuity +
+    "점 이상이고 대역별 감소량의 중앙값이 " + (STEP_MIN_CHANGE_DB + LOCAL_EQ_MAX_GAIN_DB) +
+    " dB 이상이며 국소 EQ 대상이 감소한 범위의 절반 미만(옥타브 기준)이면 원본 수정을 권장해. 의도한 변화인지 들어 봐.";
   const sectionSources = {
     "frequency": [
       "Bounce House의 7대역 경계와 EMS의 FFT를 써서 대역별 에너지를 계산해.",
@@ -10,7 +14,7 @@ export function sectionHelp(
       "저역 EQ 제안은 좌우를 모노로 합친 뒤 전체 에너지에서 120 Hz 미만이 차지하는 비율을 봐. 이 비율이 " +
       (THRESHOLDS.bassListeningReviewRatio * 100) +
       "%를 넘으면 저역 EQ −" + Math.abs(BASS_REVIEW_GAIN_DB) +
-      " dB를 비교 청취용으로 제안해.",
+      " dB를 비교 청취용으로 제안해. 기준 표본 11,593개 중 8.71%가 이 비율을 넘었어. 장르와 편곡에 따라 어울리는 저역의 양은 달라. 힙합이나 댄스 음악처럼 묵직한 저음이 곡의 매력이라면 원본을 유지해도 돼.",
       "중저역부터 고역까지는 " + EQ_PEAK_REVIEW.windowSec +
       "초씩 비교해. 소리가 있는 구간이 " + EQ_PEAK_REVIEW.minimumWindows +
       "개 이상이고 그중 " + (EQ_PEAK_REVIEW.minimumWindowShare * 100) +
@@ -46,10 +50,11 @@ export function sectionHelp(
       "구간 변화 점수: 음량, 주파수 분포, 스테레오 특성이 이 곡에서 얼마나 이례적으로 변했는지 나타내. 만점이 없고 같은 곡 안에서 비교해.",
       "음색 변화 점수: 다른 대역의 소리가 유지되면서 넓은 대역이 갑자기 커지거나 작아질수록 높아져. 10점 만점에 " +
         TONE_REVIEW_SCORE + "점 이상은 우선 검토, " + THRESHOLDS.severeDiscontinuity +
-        "점 이상은 종합 판정에서 ‘제한적 개선 가능’의 근거가 돼.",
+        "점 이상은 국소 EQ로 얼마나 보완할 수 있는지 확인해.",
+      dropRule,
       "참고 구간: 음색 변화 점수가 0점보다 높고 " + TONE_REVIEW_SCORE +
         "점 미만인 구간 중 이 곡에서 변화가 두드러진 곳을 보여 줘.",
-      "변화 이후에도 대상 대역이 −62 dBFS보다 크게 남아 있으면, 선택한 구간의 음색 차이를 국소 EQ로 줄일 수 있어. 게인 한도는 강도 옆 안내에서 확인할 수 있어.",
+      "원곡에서 음색 변화가 검출된 시점 직후의 대역 레벨이 " + String(LOCAL_EQ_MIN_DBFS).replace("-", "−") + " dBFS를 초과하면 선택한 구간의 음색 차이를 국소 EQ로 줄일 수 있어. 게인 한도는 강도 옆 안내에서 확인할 수 있어.",
     ].join("\n\n"),
     "dynamics": [
       "DR은 Bounce House의 3초 구간 측정 방식을 참고했어. 피크와 RMS 차이(크레스트 팩터)는 일반적인 신호 레벨 대비 피크의 크기야.",
@@ -84,14 +89,14 @@ export function sectionHelp(
       THRESHOLDS.clipRunSevereMs +
       " ms 이상이거나, 길이와 관계없이 곡 전체에 " +
       THRESHOLDS.repeatedClipEvents +
-      "개 이상이면 떠.",
+      "개 이상이면 떠. " + dropRule,
     limited_improvement: "더 짧고 적은 풀스케일 클리핑이 있거나, DR이 " +
       THRESHOLDS.heavyCompressionDr +
       " dB 미만이고 PLR도 7 dB 미만이면 떠. 20–200 Hz 모노 합산 손실이 " +
       Math.abs(THRESHOLDS.stereoBassLossDb) +
       " dB 이상이거나, 높은 이상치로 분류된 국소 음색 변화의 점수가 " +
       THRESHOLDS.severeDiscontinuity +
-      " 이상일 때도 해당돼.",
+      "점 이상이고 원본 수정 권장 조건에 해당하지 않을 때도 떠.",
     mastering_recommended:
       "검출 후보 한도에 도달하지 않았고 신뢰도 0.80 이상, 길이 48 kHz 기준 16샘플 이하인 클릭이 있으면 떠. 20 Hz 미만 레벨이 −42 dBFS와 20–60 Hz 레벨보다 " +
       Math.abs(THRESHOLDS.subsonicToBassDb) +

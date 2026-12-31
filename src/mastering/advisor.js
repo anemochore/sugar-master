@@ -1,3 +1,4 @@
+import { localEqTargets } from "../analyzers/discontinuity.js";
 import { levelerCandidateEvidence } from "../analyzers/leveler.js";
 import { audioFingerprint, sampleRange } from "../core/audio.js";
 import { clamp, quantile } from "../core/math.js";
@@ -103,13 +104,11 @@ export async function proposeMastering(audio, analysis, assessment = null, optio
 
   for (const event of analysis.discontinuities.filter(x => x.anomalyLevel === "high")) {
     const range = options.repairRanges?.[event.id] ?? event.affectedRange;
-    const step = event.spectralStep;
     if (range) {
       sampleRange(audio, range);
       if (range.startSec < event.timeSec - .25 || range.startSec > event.timeSec + 1) throw new RangeError("Local EQ range must start near the event");
     }
-    const target = event.detailBands.filter(band => step && band.lowHz < step.highHz && band.highHz > step.lowHz &&
-      band.afterDbfs > -62 && Math.sign(band.changeDb) === Math.sign(step.medianChangeDb));
+    const target = localEqTargets(event, audio.sampleRate);
     const actualRange = target.length ? range : null;
     add("local-eq-" + event.id, "local_spectral_correction", actualRange, {
       eventTimeSec: event.timeSec, bands: target, levelChangeDb: event.levelChangeDb,

@@ -43,6 +43,8 @@
 
 ### 청취와 보정
 
+- **저역 EQ**는 모노로 합친 전체 에너지 중 120 Hz 미만의 비중이 60%를 넘을 때 −1 dB를 제안해. 자동으로 적용하지 않아. 원본과 비교해서 킥이나 베이스가 너무 약해지면 원본을 유지해. [저역 EQ 제안 기준과 측정 근거](BASS_EQ.md) | [저역 통계 보고서](https://anemochore.github.io/sugar-master/research/bass/report.html) | [집계 CSV](research/bass/)
+
 - **마이크로 버스트**는 청취 후보야. 기존 타격음 보호와 주변 구간 검사를 통과한 채널 중 점수가 가장 높은 채널에서 EMS 점수 0.90 이상, 검출 길이 12 ms 이상, 3.5 kHz 이상 고역 에너지 −30 dBFS 이상을 모두 만족하면 표시해. 점수는 잡음일 확률이 아니야. 가까운 후보는 묶어서 듣고 보정은 개별로 선택할 수 있어.
 - **고역 질감 완화**는 기본으로 꺼져 있어. 다이내믹 EQ, 위너 필터, 주파수별 차감, 일반 EQ 중에서 골라. ‘현재 청취 구간 고정’을 켜면 같은 구간에서 각 방식을 비교할 수 있어. [Nachhall 블라인드 테스트](https://anemochore.github.io/sugar-master/listen/)에서는 두 구간에 걸쳐 12쌍을 비교해. 구분하기 어렵다면 ‘비슷해’를 골라.
 - **재생기**는 기본 음량 100%로 시작해. A/B 음량 맞춤은 더 큰 쪽을 낮춰서 비교해. 차분(A − B)에는 보정 과정에서 바뀐 악기나 보컬도 들릴 수 있어. 차분 재생의 음량 상한은 35%야. 재생기 설정은 저장할 WAV에 영향을 주지 않아.
@@ -60,32 +62,34 @@ deno task analyze --source-type suno_original "D:\Music\내 앨범"
 deno task analyze -s mastered "D:\Music\내 앨범\Track ??.flac"
 ```
 
-분석 결과와 보정 제안을 터미널에 출력하고 각 원본 옆에 로그를 저장해. 이 명령으로는 원본을 변경하거나 새 WAV를 만들지 않아. 로그를 쓰려면 원본 폴더에 쓰기 권한이 있어야 해.
+분석 결과와 보정 제안을 터미널과 LOG에 함께 기록해. `--json`을 추가하면 나중에 다시 쓸 수 있는 분석 JSON도 저장해. `--out-dir`을 생략하면 원본 옆에 저장해.
 
-### 마스터링하기
+### 웹에서 고른 보정으로 마스터링하기
+
+웹에서 음원 유형을 고르고 적용할 항목을 체크한 다음 **원본 분석** JSON을 내려받아. 아직 마스터링을 실행하지 않아도 돼. JSON과 같은 원본 음원을 함께 지정해.
+
+```powershell
+deno task master --preset "곡.sugar-master.analysis.json" "곡.wav"
+```
+
+이미 마스터링했다면 `.result.json`도 쓸 수 있어. 곡별 보고서는 원본과 일치할 때만 사용해. 여러 곡에 공통 설정을 적용하려면 [앨범용 프리셋 예시](CLI.md#여러-곡에-공통-설정-적용하기)를 참고해.
+
+### 명령줄에서 직접 설정하기
 
 ```powershell
 deno task master -s suno_original "곡.wav"
-deno task master -s mastered --out-dir "결과" "앨범"
-deno task master --denoise weak "곡.flac"
-deno task master --denoise all --out-dir "비교" "앨범\*.wav"
+deno task master --target -14 --true-peak -1 --limiter auto --json "곡.flac"
+deno task master --no-defaults --texture dynamic --compare matched --range 65:75 "곡.wav"
+deno task master --preset "album.json" --out-dir "결과" "앨범"
 ```
 
-기본 실행은 엔진이 처음부터 선택한 보정만 적용해. 검토 후보를 전부 보정하지는 않아. 목표 LUFS를 직접 입력하거나 특정 구간만 선택하려면 웹을 사용해.
+옵션을 생략하면 엔진의 기본 선택만 적용해. `--limiter auto`는 엔진이 리미터를 제안할 때만 적용하고, `--limiter suggest`는 제안만 받아. `--range`는 비교 WAV로 꺼낼 구간이야. 실제 보정 범위는 JSON에서 지정해.
 
-**`--denoise`는 별도의 실험용 고역 잡음 완화 기능이야.** 이 옵션을 쓰면 다른 보정과 목표 음량 조정을 생략해. 웹의 고역 질감 완화 네 가지 방식을 선택하는 옵션과는 달라. `all`은 같은 원본에서 약, 중, 강을 각각 처리해. 터미널의 평균 및 최대 감쇠량은 처리에 사용한 감쇠 수치야. 잡음만 얼마나 줄었는지를 나타내지는 않아.
+[전체 CLI 옵션과 JSON 예시](CLI.md)에서 EQ, 폭 배율, 개별 후보 ID와 강도, 국소 음색 범위, 비교 파일과 출력 설정을 확인할 수 있어. 터미널에서는 `deno task master --help`를 실행해.
 
-### 옵션
+### 실험용 고역 잡음 완화
 
-| 옵션 | 명령 | 사용법 |
-|---|---|---|
-| `-s`, `--source-type` | 둘 다 | `suno_original`, `mastered`, `unknown` 중 하나. 한 번에 입력한 모든 곡에 같은 유형을 적용해. |
-| `--out-dir <폴더>` | `master` | 결과 WAV와 로그를 저장할 폴더. 없으면 만들고, 생략하면 각 원본 옆에 저장해. |
-| `--denoise <강도>` | `master` | `weak`(약), `medium`(중), `strong`(강), `all`(세 가지 비교) |
-| `-h`, `--help` | 둘 다 | 예를 들어 `deno task master --help`로 도움말을 확인해. |
-| `--` | 둘 다 | 이후 인수를 모두 경로로 해석해. 예를 들어 `deno task analyze -- "-demo.wav"`처럼 써. |
-
-옵션에 값을 줄 때는 `-s mastered` 또는 `--source-type=mastered`처럼 써. 유형이 다른 곡은 명령을 나눠서 실행해.
+[별도 실험 기능과 강도 비교 방법](DENOISE.md)은 독립 문서에서 다뤄. 웹의 고역 질감 완화 네 가지 방식은 `--texture`로 선택해.
 
 ### 여러 파일과 폴더 지정하기
 
@@ -97,18 +101,18 @@ deno task master --denoise all --out-dir "비교" "앨범\*.wav"
 
 ## 저장 파일
 
-원본이 `곡명.flac`이라면 아래 이름으로 저장해. 웹에서는 다운로드할 보고서를 고를 수 있고, CLI에서는 실행한 명령에 따라 로그를 자동으로 저장해.
+원본이 `곡명.flac`이라면 아래 이름으로 저장해. 웹에서는 다운로드할 보고서를 고를 수 있고, CLI에서는 LOG를 자동으로 저장하고 `--json`을 지정하면 JSON도 함께 저장해.
 
 | 내용 | 파일명 예시 | 제공 위치 |
 |---|---|---|
 | 원본 분석 및 보정 제안 | `곡명.sugar-master.analysis.log` | 웹, CLI |
 | 마스터링 전후 비교 및 검증 | `곡명.sugar-master.result.log` | 웹, CLI |
-| 출력 음원 분석만 | `곡명.sugar-master.output.log` | 웹 |
+| 출력 음원 분석만 | `곡명.sugar-master.output.log` | 웹, CLI (`--output-report`) |
 | 마스터링한 음원 | `곡명.sugar-master.wav` | 웹, CLI |
 
-웹 보고서는 JSON으로도 받을 수 있어. 웹 WAV는 PCM24가 기본이고 PCM16이나 Float32로 바꿀 수 있어. CLI는 PCM24로 저장해.
+웹과 CLI 모두 PCM24가 기본이야. PCM16이나 Float32도 지원해. CLI에서 바꾸려면 `--bit-depth 16` 또는 `--bit-depth 32`를 사용해.
 
-CLI는 원본과 기존 결과를 덮어쓰지 않아. 이름이 겹치면 `곡명.sugar-master.analysis.2.log`처럼 번호를 붙여. 강도 비교 파일에는 `곡명.denoise-weak.sugar-master.wav`처럼 강도가 들어가.
+CLI는 원본과 기존 결과를 덮어쓰지 않아. 이름이 겹치면 `곡명.sugar-master.analysis.2.log`처럼 번호를 붙여.
 
 **CLI에서 로그만 생겼다면** 기본 선택된 보정이 없었는지, 처리를 건너뛰었는지, 출력 검증에 실패했는지 결과 로그 첫 부분을 확인해.
 

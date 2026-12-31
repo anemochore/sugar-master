@@ -28,6 +28,7 @@ import {
   changeDescription,
   detectionRanges,
   estimatedGain,
+  localEqEvidence,
   findingLine,
   labelDetection,
   levelContrast,
@@ -791,6 +792,7 @@ function renderGroups(state, api, sections) {
           return info(
             labelDetection(event),
             note(changeScores(event)),
+            note(b.findings.find(f => f.sourceId === event.id && f.reasons.includes("DROP_BEYOND_LOCAL_EQ"))?.message ?? ""),
             note(changeDescription(event)),
             note(
               detectionRanges(event),
@@ -834,6 +836,7 @@ function renderGroups(state, api, sections) {
           return h(
             "div",
             { class: "local-eq-range" },
+            localEqEvidence(op.parameters).map((line) => note(line)),
             draft
               ? h(
                 "div",
@@ -1435,13 +1438,25 @@ export function resultBody(report) {
   }
   return result;
 }
+function reportDetails(items) {
+  return h("ul", { class: "report-details" }, items.map(item => h("li", null, item)));
+}
+
 export function formatted(report) {
   const result = h("div", null);
   for (const { title, lines, headers, rows, major, key } of reportSections(report)) {
     if (major) result.append(h("hr", null));
     result.append(h(major ? "h2" : "h3", key ? { "data-section": key } : null, title));
-    for (const line of lines) result.append(note(line));
-    if (rows?.length) result.append(table(headers, rows));
+    for (const line of lines) {
+      if (typeof line === "string") result.append(note(line));
+      else {
+        if (line.summary) result.append(note(line.summary));
+        if (line.details.length) result.append(reportDetails(line.details));
+      }
+    }
+    if (rows?.length) result.append(table(headers, rows.map(row =>
+      row.map(cell => Array.isArray(cell) ? reportDetails(cell) : cell)
+    )));
   }
   return result;
 }
