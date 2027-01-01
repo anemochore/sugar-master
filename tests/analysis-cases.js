@@ -2,13 +2,29 @@ import { analyzeDynamicEq, renderDynamicEq } from "../src/analyzers/deq.js";
 import { advice, dynamicEqText, ui } from "../src/i18n/index.js";
 import { dynamicEqEvidence, noiseEvidence, sunoNoiseAdvice } from "../src/i18n/format.js";
 import { tone, ok, rejects } from "./fixtures.js";
-import { withChannels } from "../src/core/audio.js";
+import { createAudio, withChannels } from "../src/core/audio.js";
 import { analyze } from "../src/analyzers/index.js";
 import { analyzeNoise, meetsBurstReviewLimits, screenClicks, spectralPersistence } from "../src/analyzers/noise.js";
 import { proposeMastering } from "../src/mastering/advisor.js";
 import { validatePlan } from "../src/mastering/plan.js";
 import { applyMastering } from "../src/mastering/processor.js";
 import { assessFeasibility, makeFindings } from "../src/diagnostics/findings.js";
+import { auditTexture } from "../tools/texture-audit.js";
+
+// Non-musical tones near both taper edges and across the full measured band.
+// Short level changes activate dynamic EQ without needing copyrighted recordings.
+function textureProbe(rate, edge, stereo) {
+  const mk = phase => Float64Array.from({ length: 4 * rate }, (_, i) => {
+    const t = i / rate;
+    const pulse = ((t + .05) % .7) < .18 ? .34 : .035;
+    const high = edge === "broad" ?
+      .5 * (Math.sin(2 * Math.PI * 6100 * t + phase) + Math.sin(2 * Math.PI * 8500 * t + phase) +
+        Math.sin(2 * Math.PI * 11700 * t + phase)) : Math.sin(2 * Math.PI * edge * t + phase);
+    const carpet = .016 * (Math.sin(2 * Math.PI * 7200 * t + phase) + Math.sin(2 * Math.PI * 9300 * t + phase));
+    return .09 * Math.sin(2 * Math.PI * 410 * t) + pulse * high + carpet;
+  });
+  return createAudio(rate, stereo ? [mk(0), mk(.7)] : [mk(0)]);
+}
 
 export const analysisCases = {
   spectralPersistenceRequiresTheSameBand() {
@@ -161,6 +177,34 @@ export const analysisCases = {
       outputs.push(clip.channels[0]);
     }
     await rejects(() => proposeMastering(src, before, null, { textureMethod: "bad" }), /Unknown/);
+  },
+  async textureEstimatedReductionAgreesWithRenderedPcm() {
+    for (const [rate, edge, stereo] of [[44100, 6050, false], [48000, 11900, true],
+      [96000, "broad", false], [48000, "broad", true]]) {
+      const rows = await auditTexture(textureProbe(rate, edge, stereo));
+      ok(rows.length === 4 && rows.every(row => row.available), JSON.stringify(rows));
+      for (const row of rows) {
+        ok(row.estimatedDb > 0 && Math.abs(row.errorDb) < .05, JSON.stringify({ rate, edge, ...row }));
+      }
+      // An output may be accurately predicted while falling short of the target.
+      // The bounded noise estimate must not be exaggerated to force a match.
+      ok(rows.find(row => row.method === "subtract").targetGapDb < -.1, JSON.stringify(rows));
+      ok(Math.abs(rows.find(row => row.method === "static").targetGapDb) < .05, JSON.stringify(rows));
+    }
+    // With a sufficiently measurable noise floor all four targets are reachable.
+    const rate = 48000;
+    let seed = 19;
+    const noisy = createAudio(rate, [Float64Array.from({ length: 4 * rate }, (_, i) => {
+      const t = i / rate;
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      const pulse = ((t + .05) % .7) < .18 ? .22 : .035;
+      return .07 * Math.sin(2 * Math.PI * 410 * t) + pulse * Math.sin(2 * Math.PI * 6050 * t) +
+        .18 * (seed / 2 ** 32 - .5);
+    })]);
+    const matched = await auditTexture(noisy);
+    ok(matched.length === 4 && matched.every(row => row.available && Math.abs(row.errorDb) < .05 &&
+      Math.abs(row.targetGapDb) < .05), JSON.stringify(matched));
+    ok((await auditTexture(tone({ amplitude: 0 }))).length === 0);
   },
   async predictableHighNoteIsNotABurst() {
     const input = tone({ frequency: 410, seconds: 1.5, amplitude: .05 });

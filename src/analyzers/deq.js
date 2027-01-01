@@ -145,12 +145,16 @@ function floorProfile(powers, bins, levels, start, end) {
   });
 }
 
-const maskPower = Float64Array.from({ length: 256 }, (_, i) => 10 ** (-3 * i / 2550));
-
-async function spectralMask(data, profiles, step, target, wiener, options) {
-  const { powers, bins, levels } = data;
+async function spectralMask(data, profiles, step, target, wiener, shape, options) {
+  const { powers, bins, levels, hl } = data;
   const mask = new Uint8Array(powers.length);
-  const smooth = new Float64Array(bins), weights = new Float64Array(256);
+  const smooth = new Float64Array(bins), weights = new Float64Array(bins * 256);
+  // Match renderDynamicEq: its dB attenuation is multiplied by the frequency shape.
+  // Keeping separate histograms per frequency bin preserves the taper at both edges.
+  const maskPower = new Float64Array(bins * 256);
+  for (let k = 0; k < bins; k++) {
+    for (let i = 0; i < 256; i++) maskPower[k * 256 + i] = 10 ** (-3 * i * shape[hl + k] / 2550);
+  }
   // Log-spaced noise-to-input ratios. Fit one noise multiplier per track,
   // bounded to avoid arbitrarily amplifying an uncertain floor estimate.
   for (let j = 0; j < levels.length; j++) {
@@ -162,24 +166,27 @@ async function spectralMask(data, profiles, step, target, wiener, options) {
       const index = j * bins + k, p = powers[index];
       smooth[k] = j ? .85 * smooth[k] + .15 * p : p;
       if (!noise || !p || levels[j] < -100) {
-        weights[0] += p;
+        weights[k * 256] += p;
         continue;
       }
       const ratio = noise / (wiener ? smooth[k] : p);
       const code = Math.min(255, Math.max(1, 193 + Math.round(20 * Math.log10(ratio))));
       mask[index] = code;
-      weights[code] += p;
+      weights[k * 256 + code] += p;
     }
   }
   // Wiener amplitude gain S/(S+N), or subtraction in the power domain.
   const table = new Uint8Array(256);
   function estimate(scale) {
-    let sum = weights[0];
     for (let i = 1; i < 256; i++) {
       const fraction = 32 * scale * 10 ** ((i - 193) / 20);
       const db = -(wiener ? 20 : 10) * Math.log10(Math.max(1e-8, 1 - fraction));
       table[i] = Math.round(255 * unit(db / 3));
-      sum += weights[i] * maskPower[table[i]];
+    }
+    let sum = 0;
+    for (let k = 0; k < bins; k++) {
+      const offset = k * 256;
+      for (let i = 0; i < 256; i++) sum += weights[offset + i] * maskPower[offset + table[i]];
     }
     return sum;
   }
@@ -191,7 +198,7 @@ async function spectralMask(data, profiles, step, target, wiener, options) {
       const index = j * bins + k;
       mask[index] = table[mask[index]];
       before += powers[index];
-      after += powers[index] * maskPower[mask[index]];
+      after += powers[index] * maskPower[k * 256 + mask[index]];
     }
     curve[j] = before ? Math.min(3, -10 * Math.log10(after / before)) : 0;
     removed[j] = before - after;
@@ -230,7 +237,7 @@ async function buildMethods(audio, options) {
     profiles.push(floorProfile(powers, bins, levels, start, Math.min(levels.length, start + 2 * step)));
   }
   for (const key of ["wiener", "subtract"]) {
-    const result = await spectralMask(data, profiles, step, target, key === "wiener", options);
+    const result = await spectralMask(data, profiles, step, target, key === "wiener", shape, options);
     masks[key] = result.mask;
     methods[key] = { ...summarize(result.curve, dt, audio.duration, result.removed),
       listenRecommended: false, bandReductionDb: reduction(result.output) };
