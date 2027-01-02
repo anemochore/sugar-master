@@ -603,6 +603,29 @@ def listening(client, base):
       return a.target==='_blank' && a.relList.contains('noopener') &&
         a.href===location.origin+'/listen/?dev=1';
     })()""")
+    # Exercise migration using a short public excerpt, without a private sample library.
+    client.file(Path(__file__).resolve().parents[2] / "listen/audio/0-original.wav")
+    client.wait("document.getElementById('cache-status').textContent.includes('MB')", "cached excerpt")
+    client.js("""(async()=>{
+      const cache=await import('/src/ui/analysis-cache.js');
+      const record=await cache.readCachedAnalysis();
+      record.before.algorithmVersion='previous';
+      await cache.cacheAnalysis(record);
+    })()""", True)
+    for attempt in range(2):
+        client.call("Page.navigate", url=base+f"/src/ui/?resume=1&attempt={attempt}")
+        client.wait(f"location.search.endsWith('attempt={attempt}') && document.getElementById('task-status')?.textContent.startsWith('저장된 분석 복원 완료')", "restore excerpt")
+        assert client.js("""(async()=>{
+          const cache=await import('/src/ui/analysis-cache.js');
+          const {ALGORITHM_VERSION}=await import('/src/version.js');
+          const record=await cache.readCachedAnalysis();
+          if(record.before.algorithmVersion!==ALGORITHM_VERSION)return false;
+          if(location.search.endsWith('attempt=0')){
+            record.before.restoreMarker=true;
+            await cache.cacheAnalysis(record);
+          }
+          return record.before.restoreMarker===true;
+        })()""", True)
     client.call("Page.navigate", url=base+"/listen/?dev=1")
     client.wait("document.querySelector('#steps')?.children.length===12", "12 comparisons")
     assert client.js("document.querySelector('.home').href===location.origin+'/src/ui/'")
@@ -618,7 +641,7 @@ def listening(client, base):
       }
       await play(0);
     })()""", True)
-    assert client.js("peaks[0].length===150 && peaks[0].some(v=>v>3)")
+    assert client.js("$('review').hidden && sources.length===2 && sources.every(s=>!s.loop) && peaks[0].some(v=>v>3)")
     client.wait("heard[0] && $('va').disabled", "first audition")
     client.js("$('pause').click()")
     client.call("Page.reload")
@@ -640,9 +663,20 @@ def listening(client, base):
       [...$('rank').rows].every(r=>[...r.cells].slice(1).reduce((s,c)=>s+Number(c.textContent),0)===6)
       && document.documentElement.scrollWidth<=innerWidth""")
     client.js("""(async()=>{
-      $('clip').value=1; $('clip').onchange(); $('method').value=3;
-      await play(0);
-      if(sources[0].buffer!==await audio(1,0)||sources[1].buffer!==await audio(1,3))throw Error('review');
+      if(!$('blind').hidden || $('review').hidden || $('review').children.length!==5)throw Error('controls');
+      for(const clip of [0,1]){
+        $('clip').value=clip; $('clip').onchange();
+        if(sources.length || !$('download').href.endsWith('/'+clip+'-original.wav'))throw Error('clip');
+        await play(0);
+        const t=start;
+        for(let i=0;i<5;i++){
+          await play(i);
+          if(!sources[i].loop || sources[i].buffer!==await audio(clip,i) || start!==t ||
+            $('review').children[i].getAttribute('aria-pressed')!=='true')throw Error('review');
+        }
+      }
+      await new Promise(resolve=>setTimeout(resolve,6200));
+      if(active!==4 || ctx.currentTime-start<6)throw Error('loop');
       stop();
       state.votes=state.pairs.map(([a,b])=>Number(a>b));render();
       if(!$('byClip').textContent.includes('같은 방식 선택 6쌍'))throw Error('same');
@@ -654,7 +688,7 @@ def listening(client, base):
     client.call("Page.navigate", url=base+"/sugar-master/listen/")
     client.wait("document.querySelector('#steps')?.children.length===12 && location.pathname.startsWith('/sugar-master/')", "Pages path")
     assert client.js("document.querySelector('.home').href===location.origin+'/sugar-master/'")
-    assert client.js("(async()=>{await play(0);return sources.length===2})()", True)
+    assert client.js("(async()=>{await play(0);return sources.length===5})()", True)
     assert not client.errors, client.errors
 
 

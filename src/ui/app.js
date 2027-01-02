@@ -582,12 +582,19 @@ async function resumeAnalysis() {
     file: cached.file,
     before: cached.before,
     policy: policy(),
-  }, (result) => {
+  }, async (result) => {
     state.file = cached.file;
     state.meta = result.meta;
     state.before = result.before;
     setProposal(result);
     player.original(result.playback ?? state.file, state.meta);
+    if (cached.before.algorithmVersion !== result.before.algorithmVersion) {
+      try {
+        await cacheAnalysis({ ...cached, before: result.before });
+      } catch {
+        showCacheStatus(ui.cacheFailed);
+      }
+    }
   }, () => Object.assign(state, originalSettings));
 }
 function downloadResult(result, planKey, run) {

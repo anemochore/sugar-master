@@ -31,6 +31,10 @@ button { font-weight:650 }
 button:disabled { opacity:.46; cursor:default }
 button:enabled:hover,select:hover { border-color:var(--mint) }
 button.on,.three button:enabled:hover,#resume { background:var(--mint); color:#102521 }
+#review { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:8px }
+#review button { padding:10px 4px }
+#review button:first-child { grid-column:1/-1 }
+@media(max-width:640px) { #review { grid-template-columns:repeat(2,minmax(0,1fr)) } }
 .two button { font-size:19px; padding:13px 4px }
 .link { padding:6px 0; background:none; font-size:14px; color:var(--quiet); border:0; border-radius:0 }
 .link:hover { color:var(--mint); text-decoration:underline }

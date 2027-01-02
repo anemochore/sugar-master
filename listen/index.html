@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#101719">
   <title>고역 질감 A/B 테스트 | Sugar Master</title>
-  <link rel="stylesheet" href="./listen.css">
-  <script defer src="./listen.js"></script>
+  <link rel="stylesheet" href="./listen.css?v=13">
+  <script defer src="./listen.js?v=13"></script>
 </head>
 <body>
 <header>
@@ -39,19 +39,22 @@
         <div class="line"><a class="home" href="../">Sugar Master 열기 ↗</a><button id="copy">결과 복사</button></div>
         <textarea id="copytext" aria-label="복사할 결과" readonly hidden></textarea>
         <details><summary>12쌍의 보정 방식과 선택 보기</summary><ol id="reveal"></ol></details>
-        <h2>원본과 다시 듣기</h2>
+        <h2>원본과 비교 청취</h2>
+        <p>가장 자주 고른 보정 방식이 원본보다 좋다는 보장은 없어. 원본과 직접 비교해서 보정이 필요한지 판단해 봐.</p>
         <div class="line">
           <select id="clip" aria-label="구간"><option value="0">구간 1</option><option value="1">구간 2</option></select>
-          <select id="method" aria-label="보정 방식"></select>
+          <a id="download" download>구간 원본 WAV 받기</a>
         </div>
       </div>
       <div class="deck">
         <div class="line"><b>Nachhall</b><span id="range"></span></div>
         <canvas width="1200" height="112" id="seek" aria-hidden="true"></canvas>
         <div class="line"><span id="clock">0.0 / 6.0 s</span><span id="playing" role="status">재생 대기</span><button id="stop" class="link">■ 정지</button></div>
-        <div class="two"><button id="a">▶ A</button><button id="b">▶ B</button></div>
+        <div id="review" role="group" aria-label="원본과 보정본 전환" hidden></div>
+        <div class="two" id="blind"><button id="a">▶ A</button><button id="b">▶ B</button></div>
       </div>
-      <p class="small">재생 중 A와 B를 바꾸면 같은 위치에서 이어져. 정지 후에는 처음부터 다시 들어.</p>
+      <p id="reviewHint" class="small" hidden>선택한 6초 구간이 반복돼. 재생 중 다른 버튼을 누르면 같은 위치에서 이어져. 비교용 음원은 평균 음량(RMS)을 맞췄고, 다운로드용 WAV는 원래 음량 그대로야.</p>
+      <p id="blindHint" class="small">재생 중 A와 B를 바꾸면 같은 위치에서 이어져. 정지 후에는 처음부터 다시 들어.</p>
       <div id="err" role="alert"></div>
       <div id="vote">
         <h2>어느 쪽이 더 자연스럽고 편안해?</h2>
@@ -64,7 +67,7 @@
   <p id="save" class="small"></p>
   <details>
     <summary>어떻게 비교할까?</summary>
-    <p>다이내믹 EQ, 위너 필터, 주파수별 차감, 일반 EQ를 두 가지씩 비교해. 6초짜리 두 구간에서 모든 조합을 한 번씩 들어. 조합 순서는 섞고 두 번째 구간에서 각 조합의 A와 B를 맞바꿔. 방식 이름은 12쌍을 마친 뒤 공개해.</p>
+    <p>다이내믹 EQ, 위너 필터, 주파수별 차감, 일반 EQ를 두 가지씩 비교해. 6초짜리 두 구간에서 모든 조합을 한 번씩 들어. 조합 순서는 섞고 두 번째 구간에서 각 조합의 A와 B를 맞바꿔. 방식 이름은 12쌍을 마친 뒤 공개해. 원본은 투표에 포함되지 않아. 결과 화면에서 원본과 비교할 수 있어.</p>
     <p>곡 전체를 기준으로 Sugar Master의 고역 질감 완화를 적용하고, 각 구간에서 원본과 네 보정본의 평균 음량(RMS)을 맞췄어. 구간마다 고역이 줄어든 정도는 달라. 들리는 차이가 작거나 선호가 없으면 ‘비슷해’를 골라도 돼.</p>
     <p>편안한 음량에서 시작하고 귀가 피곤할 때는 쉬어 가. 선택 기록은 이 브라우저에만 저장해.</p>
   </details>

@@ -1,7 +1,7 @@
 const $ = id => document.getElementById(id);
 const names = ["원본", "다이내믹 EQ", "위너 필터", "주파수별 차감", "일반 EQ"];
 const ranges = ["1:46.318–1:52.318", "1:52.544–1:58.544"];
-const key = "sugar.nachhall.pairs.v4";
+const key = "sugar.nachhall.pairs.v5";
 if (new URLSearchParams(location.search).get("dev") === "1") {
   document.querySelectorAll(".home").forEach(link => link.href = "../src/ui/");
 }
@@ -33,7 +33,7 @@ function restore() {
 let state = restore(), heard = [false,false], resultText = "";
 const finished = () => state.votes.length === 12;
 const section = () => finished() ? +$("clip").value : Math.floor(state.votes.length / 6);
-const pair = () => finished() ? [0,+$("method").value] : state.pairs[state.votes.length];
+const controls = () => finished() ? [...$("review").children] : [$("a"), $("b")];
 function persist() {
   try {
     localStorage.setItem(key, JSON.stringify(state));
@@ -48,7 +48,7 @@ const bank = new Map();
 const peaks = [];
 let ctx, sources = [], gains = [], active = -1, epoch = 0, start = 0, timer, frame;
 function audio(clip, method, decoder = ctx) {
-  const url = "./audio/" + clip + "-" + method + ".wav";
+  const url = "./audio/" + clip + "-" + method + ".wav?v=13";
   if (!bank.has(url)) bank.set(url, fetch(url).then(async response => {
     if (!response.ok) throw Error(response.status);
     return decoder.decodeAudioData(await response.arrayBuffer());
@@ -83,7 +83,8 @@ function draw(t = 0) {
   $("clock").textContent = t.toFixed(1) + " / 6.0 s";
 }
 function animate() {
-  draw(Math.max(0,Math.min(6,ctx.currentTime-start)));
+  const elapsed = Math.max(0,ctx.currentTime-start);
+  draw(finished() ? elapsed % 6 : Math.min(6,elapsed));
   frame = requestAnimationFrame(animate);
 }
 function stop() {
@@ -98,7 +99,10 @@ function stop() {
   }
   sources = [];
   gains = [];
-  for (const id of ["a","b"]) $(id).classList.remove("on");
+  for (const button of document.querySelectorAll("#blind button, #review button")) {
+    button.classList.remove("on");
+    button.setAttribute("aria-pressed", "false");
+  }
   $("playing").textContent = "재생 대기";
   draw();
 }
@@ -118,13 +122,15 @@ async function play(i) {
     if (!sources.length) {
       $("playing").textContent = "불러오는 중";
       const clip = section();
-      const [original, a, b] = await Promise.all([0,...pair()].map(m => audio(clip,m)));
+      const methods = finished() ? names.map((_,j) => j) : [0,...state.pairs[state.votes.length]];
+      const buffers = await Promise.all(methods.map(m => audio(clip,m)));
       if (mark !== epoch) return;
-      peaks[clip] ??= waveform(original);
+      peaks[clip] ??= waveform(buffers[0]);
       start = ctx.currentTime + .035;
-      for (const buffer of [a,b]) {
+      for (const buffer of finished() ? buffers : buffers.slice(1)) {
         const s = ctx.createBufferSource(), v = ctx.createGain();
         s.buffer = buffer;
+        s.loop = finished();
         v.gain.value = 0;
         s.connect(v).connect(ctx.destination);
         sources.push(s);
@@ -141,8 +147,11 @@ async function play(i) {
       g.linearRampToValueAtTime(i === j ? 1 : 0,now+.016);
     });
     active = i;
-    ["a","b"].forEach((id,j) => $(id).classList.toggle("on",i === j));
-    $("playing").textContent = (i ? "B" : "A") + " 재생 중";
+    controls().forEach((button,j) => {
+      button.classList.toggle("on",i === j);
+      button.setAttribute("aria-pressed", String(i === j));
+    });
+    $("playing").textContent = (finished() ? names[i] : i ? "B" : "A") + " 재생 중";
     cancelAnimationFrame(frame);
     animate();
     clearTimeout(timer);
@@ -195,6 +204,7 @@ function results() {
   summary.push("여섯 조합 중 두 번 모두 같은 방식 선택 " + same + "쌍 / 선택이 바뀜 " +
     split + "쌍 / 한 번 이상 비슷함 " + (6-same-split) + "쌍");
   $("byClip").textContent = summary.join("\n");
+  rows.sort((a,b) => b.w - a.w);
   $("rank").replaceChildren(...rows.map(r => {
     const tr = document.createElement("tr");
     for (const value of [r.name,r.w,r.t,r.l]) tr.insertCell().textContent = value;
@@ -224,8 +234,13 @@ function render() {
   $("rest").hidden = !state.rest;
   $("results").hidden = !finished();
   $("vote").hidden = $("pause").hidden = finished();
-  $("a").textContent = finished() ? "▶ A 원본" : "▶ A";
-  $("b").textContent = finished() ? "▶ B 보정본" : "▶ B";
+  $("blind").hidden = $("blindHint").hidden = finished();
+  $("review").hidden = $("reviewHint").hidden = !finished();
+  if (finished()) {
+    $("download").href = "./audio/" + section() + "-original.wav";
+    $("download").download = "Nachhall-" + ranges[section()].replaceAll(":", "-") + ".wav";
+    $("download").textContent = "구간 " + (section()+1) + " 원본 WAV 받기";
+  }
   $("back").hidden = !n || finished();
   $("copy").textContent = "결과 복사";
   $("copytext").hidden = true;
@@ -241,14 +256,18 @@ function vote(v) {
   render();
   if (finished()) $("results").scrollIntoView({block:"start"});
 }
-names.slice(1).forEach((name,i) => $("method").add(new Option(name,i+1)));
+names.forEach((name,i) => {
+  const button = document.createElement("button");
+  button.textContent = "▶ " + name;
+  button.onclick = () => play(i);
+  $("review").append(button);
+});
 $("a").onclick = () => play(0);
 $("b").onclick = () => play(1);
 $("stop").onclick = stop;
 $("va").onclick = () => vote(0);
 $("vb").onclick = () => vote(1);
 $("tie").onclick = () => vote(2);
-$("method").onchange = stop;
 $("clip").onchange = render;
 $("back").onclick = () => { state.votes.pop(); heard = [false,false]; render(); };
 $("pause").onclick = () => { state.rest = true; render(); };

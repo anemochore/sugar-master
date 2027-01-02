@@ -14,6 +14,14 @@ await Deno.mkdir(out, { recursive: true });
 async function renderExcerpt(index, startSec) {
   const range = { startSec, endSec: startSec + 6 };
   const dry = extractSegment(audio, range);
+  // Download the source samples without the playback level adjustment or metadata.
+  const original = encodeWav(dry, { bitDepth: 16 });
+  const check = await decodeWav(original);
+  if (check.length !== 6 * audio.sampleRate ||
+      check.channels.some((x, c) => x.some((v, i) => v !== dry.channels[c][i]))) {
+    throw new Error("Original PCM mismatch");
+  }
+  await Deno.writeFile(out + "/" + index + "-original.wav", new Uint8Array(await original.blob.arrayBuffer()));
   const clips = [dry];
   for (const method of ["dynamic", "wiener", "subtract", "static"]) {
     clips.push(await renderDynamicEq(audio, range, {}, method));
