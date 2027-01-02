@@ -43,6 +43,14 @@ Meereslied에서 `normalize`만 선택했을 때 게인 +2.002 dB를 적용했�
 - WAV 쌍으로 제공된 Suno 리마스터는 없었다. 동일 PCM에서 음원 유형 정책만 달라지는 점을 합성 테스트로 확인했다.
 - 4분 음원 검사는 개발용 Worker에서 실행했다. 브라우저 메모리 관측이 가능한 범위는 테스트 런처 출력의 메인 스레드 힙이다. Worker 최대 힙 또는 전체 브라우저 최대 RSS 인증 수치는 없다.
 
+## 마이크로 버스트 후보 한도 (sugar-dsp-14)
+
+EMS의 채널별 초기 저장 제한과 검증 전 1,200건 제한을 없앴어. 각 블록에서 양쪽 채널을 처리하고 다음 블록과 합쳐질 수 있는 구간은 보류해. 채널을 합친 뒤 기존 Sugar Master의 검토 기준을 모두 통과한 이벤트만 저장 한도에 포함해.
+
+- 한도는 파일 전체에 대해 `max(1, ceil(재생 시간(초) × 400 / 60))`으로 계산해. 3분이면 1,200개, 5분이면 2,000개야. 매분 초기화하지 않아.
+- `burstReview.detectedCount`는 곡 전체 EMS 초기 후보 수, `reviewCount`는 저장한 최종 후보 수, `maxEventsPerFile`은 저장 한도야. 통과한 후보가 한도를 넘어서 실제로 빠진 경우에만 `burstsLimited`가 참이 돼.
+- `microburstBudgetAppliesAfterReviewAcrossBlocks`에서 초기 후보 60개 중 마지막 후보만 통과하는 경우, 한도에 정확히 도달한 경우, 한도 초과를 각각 검사해.
+
 ## 고역 질감 감쇠량 검증 (sugar-dsp-13)
 
 `tools/texture-audit.js`는 원본과 각 방식의 실제 렌더링 PCM에서 동일한 전곡 6–12 kHz 전력을 측정한다. 다른 마스터링 처리나 음량 맞춤은 하지 않는다. `tests/analysis-cases.js`의 4초 합성 신호에서 6.05 kHz, 11.9 kHz 및 여러 고역 주파수의 순간 레벨 변화를 검사했다.

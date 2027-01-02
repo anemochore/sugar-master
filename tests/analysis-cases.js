@@ -4,7 +4,7 @@ import { dynamicEqEvidence, noiseEvidence, sunoNoiseAdvice } from "../src/i18n/f
 import { tone, ok, rejects } from "./fixtures.js";
 import { createAudio, withChannels } from "../src/core/audio.js";
 import { analyze } from "../src/analyzers/index.js";
-import { analyzeNoise, meetsBurstReviewLimits, screenClicks, spectralPersistence } from "../src/analyzers/noise.js";
+import { analyzeBursts, analyzeNoise, burstReviewLimit, meetsBurstReviewLimits, screenClicks, spectralPersistence } from "../src/analyzers/noise.js";
 import { proposeMastering } from "../src/mastering/advisor.js";
 import { validatePlan } from "../src/mastering/plan.js";
 import { applyMastering } from "../src/mastering/processor.js";
@@ -213,6 +213,31 @@ export const analysisCases = {
     }
     const result = await analyzeNoise(input);
     ok(result.burstReview.detectedCount > 0 && !result.bursts.length);
+  },
+  async microburstBudgetAppliesAfterReviewAcrossBlocks() {
+    ok(burstReviewLimit(30) === 200 && burstReviewLimit(180) === 1200);
+    ok(burstReviewLimit(300) === 2000 && burstReviewLimit(60.01) === 401);
+    // 60 raw events in six seconds. Short impulses must not consume the 40 slots.
+    for (const count of [1, 40, 60]) {
+      const audio = tone({ rate: 24000, seconds: 6, amplitude: 0, stereo: true });
+      const x = audio.channels[0];
+      let seed = 5;
+      for (let n = 0; n < 60; n++) {
+        const start = n * 2400 + 1000;
+        for (let j = 0; j < 420; j++) {
+          seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+          if (n >= 60 - count || j < 30) {
+            x[start + j] = j % 115 === 0 ? .76 : (seed / 2 ** 32 - .5) * .35;
+          }
+        }
+      }
+      for (let i = 0; i < x.length; i++) x[i] += .14 * Math.sin(i * .04);
+      const result = await analyzeBursts(audio);
+      ok(result.detectedCount === 60 && result.limit === 40);
+      ok(result.limitReached === (count > 40));
+      ok(result.bursts.length === Math.min(count, 40));
+      ok(result.bursts.at(-1).timeSec > (count > 40 ? 3.9 : 5.9));
+    }
   },
   microburstReviewRequiresAllThreeInclusiveLimits() {
     ok(meetsBurstReviewLimits(.90, 12, -30));

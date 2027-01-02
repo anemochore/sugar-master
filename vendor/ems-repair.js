@@ -728,6 +728,7 @@ async function analyzeAdaptiveDenoiseMicroBurst(
   audio,
   settings,
   progress = () => {},
+  acceptEvent = () => true,
 ) {
   if (!settings.enabled) {
     progress(1);
@@ -760,18 +761,50 @@ async function analyzeAdaptiveDenoiseMicroBurst(
     ),
     maxEventSamples = Math.round((sampleRate * settings.maxEventMs) / 1000),
     channelCandidates = Array.from({ length: audio.numChannels }, () => []),
-    perChannelCandidateLimit = Math.max(128, settings.maxEventsPerFile * 2),
     blockCount = Math.max(1, Math.ceil(audio.length / blockSize));
-  let processedBlocks = 0,
-    discardedCandidateCount = 0;
-  for (let channelIndex = 0; channelIndex < audio.numChannels; channelIndex++) {
-    const channel = audio.channels[channelIndex],
-      target = channelCandidates[channelIndex];
-    for (
-      let blockStart = 0;
-      blockStart < audio.length;
-      blockStart += blockSize
-    ) {
+  // Sugar Master: process both channels together and only cap reviewed events.
+  // Keep the last event open until a gap separates it from the next candidate.
+  const limited = [];
+  let event, nextId = 0, channelCandidateCount = 0, detectedCount = 0,
+    discardedCandidateCount = 0, processedBlocks = 0;
+  function finishEvent() {
+    if (!event) return;
+    const penalty = settings.mode !== "strong" &&
+      event.channels.length === audio.numChannels &&
+      event.end - event.start > sampleRate * 0.004 ? 0.04 : 0;
+    if (event.score - penalty < settings.detectionThreshold) return;
+    detectedCount++;
+    if (!acceptEvent(event)) return;
+    if (limited.length < settings.maxEventsPerFile) limited.push(event);
+    else discardedCandidateCount++;
+  }
+  function mergeCandidate(candidate) {
+    channelCandidateCount++;
+    if (!event || candidate.start - event.end > mergeSamples) {
+      finishEvent();
+      event = {
+        id: nextId++,
+        start: candidate.start,
+        end: candidate.end,
+        timeSec: candidate.timeSec,
+        score: candidate.score,
+        channels: [candidate.channel],
+        regions: [candidate],
+      };
+    } else {
+      event.start = Math.min(event.start, candidate.start);
+      event.end = Math.max(event.end, candidate.end);
+      event.score = Math.max(event.score, candidate.score);
+      if (!event.channels.includes(candidate.channel))
+        event.channels.push(candidate.channel);
+      event.regions.push(candidate);
+      if (candidate.score >= event.score) event.timeSec = candidate.timeSec;
+    }
+  }
+  for (let blockStart = 0; blockStart < audio.length; blockStart += blockSize) {
+    for (let channelIndex = 0; channelIndex < audio.numChannels; channelIndex++) {
+      const channel = audio.channels[channelIndex],
+        target = channelCandidates[channelIndex];
       const centralEnd = Math.min(audio.length, blockStart + blockSize),
         analysisStart = Math.max(0, blockStart - contextSize),
         analysisEnd = Math.min(audio.length, centralEnd + contextSize),
@@ -830,85 +863,49 @@ async function analyzeAdaptiveDenoiseMicroBurst(
             1,
           );
         if (score < settings.detectionThreshold) continue;
-        const previous = target.at(-1),
-          canMerge =
-            previous &&
-            frame.start - previous.end <= mergeSamples &&
-            frame.end - previous.start <= maxEventSamples;
-        if (target.length < perChannelCandidateLimit || canMerge)
-          denoiseMicroBurstMergeChannel(
-            target,
-            {
-              channel: channelIndex,
-              start: frame.start,
-              end: frame.end,
-              timeSec: ((frame.start + frame.end) * 0.5) / sampleRate,
-              score,
-              excessDb,
-              roughnessDb,
-              crest,
-              polarity,
-              peak: frame.peak,
-              baselinePeak,
-              baselineHigh,
-            },
-            mergeSamples,
-            maxEventSamples,
-          );
-        else discardedCandidateCount++;
-      }
-      processedBlocks++;
-      if ((processedBlocks & 15) === 0) {
-        progress(
-          (channelIndex + processedBlocks / blockCount) /
-            (audio.numChannels + 1),
+        denoiseMicroBurstMergeChannel(
+          target,
+          {
+            channel: channelIndex,
+            start: frame.start,
+            end: frame.end,
+            timeSec: ((frame.start + frame.end) * 0.5) / sampleRate,
+            score,
+            excessDb,
+            roughnessDb,
+            crest,
+            polarity,
+            peak: frame.peak,
+            baselinePeak,
+            baselineHigh,
+          },
+          mergeSamples,
+          maxEventSamples,
         );
-        await nextFrame();
       }
     }
-  }
-  const flat = channelCandidates
-      .flat()
-      .sort((a, b) => a.start - b.start || b.score - a.score),
-    events = [];
-  for (const candidate of flat) {
-    let event = events.at(-1);
-    if (!event || candidate.start - event.end > mergeSamples) {
-      event = {
-        id: events.length,
-        start: candidate.start,
-        end: candidate.end,
-        timeSec: candidate.timeSec,
-        score: candidate.score,
-        channels: [candidate.channel],
-        regions: [candidate],
-      };
-      events.push(event);
-    } else {
-      event.start = Math.min(event.start, candidate.start);
-      event.end = Math.max(event.end, candidate.end);
-      event.score = Math.max(event.score, candidate.score);
-      if (!event.channels.includes(candidate.channel))
-        event.channels.push(candidate.channel);
-      event.regions.push(candidate);
-      if (candidate.score >= event.score) event.timeSec = candidate.timeSec;
+    // A later frame cannot extend a region that started more than
+    // maxEventSamples ago. Hold back both channels to preserve tie order.
+    const boundary = blockStart + blockSize;
+    const cutoff = boundary >= audio.length ? Infinity : boundary - maxEventSamples;
+    const ready = [];
+    for (const list of channelCandidates) {
+      let count = 0;
+      while (count < list.length && list[count].start < cutoff) {
+        ready.push(list[count++]);
+      }
+      list.splice(0, count);
+    }
+    ready.sort((a, b) => a.start - b.start || b.score - a.score);
+    for (const candidate of ready) mergeCandidate(candidate);
+    processedBlocks++;
+    if ((processedBlocks * audio.numChannels) % 16 === 0) {
+      progress(processedBlocks / blockCount);
+      await nextFrame();
     }
   }
-  const strong = settings.mode === "strong",
-    filtered = events.filter(
-      (event) =>
-        event.score -
-          (strong
-            ? 0
-            : event.channels.length === audio.numChannels &&
-                event.end - event.start > sampleRate * 0.004
-              ? 0.04
-              : 0) >=
-        settings.detectionThreshold,
-    ),
-    limited = filtered.slice(0, settings.maxEventsPerFile),
-    limitReached =
-      discardedCandidateCount > 0 || filtered.length > limited.length,
+  finishEvent();
+  const limitReached = discardedCandidateCount > 0,
     maxScore = limited.reduce(
       (value, event) => Math.max(value, event.score),
       0,
@@ -932,13 +929,10 @@ async function analyzeAdaptiveDenoiseMicroBurst(
   progress(1);
   return {
     mode: settings.mode,
-    detectedCount: limited.length,
+    detectedCount,
     repairedCount: 0,
-    reviewCount: filtered.length - limited.length + discardedCandidateCount,
-    channelCandidateCount: channelCandidates.reduce(
-      (sum, list) => sum + list.length,
-      0,
-    ),
+    reviewCount: discardedCandidateCount,
+    channelCandidateCount,
     discardedCandidateCount,
     repairedPerMinute: 0,
     maxScore,

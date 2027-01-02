@@ -153,10 +153,15 @@ export function meetsBurstReviewLimits(score, durationMs, highDbfs) {
     highDbfs >= MINIMUM_BURST_HIGH_DBFS;
 }
 
-function reviewBursts(audio, candidates) {
+// One budget per file, never per minute of playback.
+export const burstReviewLimit = durationSec => Math.max(1, Math.ceil(durationSec * 400 / 60));
+
+export async function analyzeBursts(audio, options = {}) {
+  const limit = burstReviewLimit(audio.duration);
+  const bursts = [];
   let fft;
   const settings = burstRepairSettings("weak");
-  return candidates.flatMap(event => {
+  function accept(event) {
     const regions = event.regions.flatMap(region => {
       if (region.score < MINIMUM_REGION_SCORE) return [];
       const samples = audio.channels[region.channel];
@@ -171,7 +176,7 @@ function reviewBursts(audio, candidates) {
       const preview = denoiseMicroBurstProposal(samples, region, audio.sampleRate, settings);
       return preview.accepted ? [{ ...region, evidence }] : [];
     });
-    if (!regions.length) return [];
+    if (!regions.length) return false;
     const strongest = regions.reduce((best, region) => region.score > best.score ? region : best);
     // Screen the event on one channel. Retain the original vetted repair regions.
     const { start, end, channel, score, evidence } = strongest;
@@ -179,16 +184,23 @@ function reviewBursts(audio, candidates) {
     const size = Math.max(2048, 2 ** Math.ceil(Math.log2(end - start)));
     if (fft?.n !== size) fft = new SuiteTemFft(size);
     const highDbfs = burstHighDbfs(audio.channels[channel], start, end, audio.sampleRate, fft);
-    if (!meetsBurstReviewLimits(score, durationMs, highDbfs)) return [];
+    if (!meetsBurstReviewLimits(score, durationMs, highDbfs)) return false;
+    if (bursts.length >= limit) return true;
     Object.assign(evidence, { durationMs, highDbfs });
-    return [{
+    bursts.push({
       id: "burst-" + (event.id + 1), timeSec: strongest.timeSec,
       range: timeRange(audio, Math.min(...regions.map(region => region.start)),
         Math.max(...regions.map(region => region.end))),
       confidence: strongest.score, channels: [...new Set(regions.map(region => region.channel))],
       regions, risk: "DRUM_CYMBAL_CONSONANT_OR_DISTORTION",
-    }];
-  });
+    });
+    return true;
+  }
+  const result = await analyzeAdaptiveDenoiseMicroBurst(
+    audio, { ...noiseDefaults().microBurstRepair, maxEventsPerFile: limit },
+    progressFor(options, "microbursts"), accept,
+  );
+  return { bursts, limit, detectedCount: result.detectedCount, limitReached: result.limitReached };
 }
 
 // Use the same absolute floor even after a 16-bit source is exported at higher precision.
@@ -212,9 +224,7 @@ export async function analyzeNoise(audio, options = {}) {
   const impulse = await analyzeAdaptiveDenoiseImpulse(
     audio, { ...defaults.impulseRepair, reviewThreshold: .8 }, progressFor(options, "clicks"),
   );
-  const microBurst = await analyzeAdaptiveDenoiseMicroBurst(
-    audio, defaults.microBurstRepair, progressFor(options, "microbursts"),
-  );
+  const microBurst = await analyzeBursts(audio, options);
   const spectralSettings = { ...defaults.spectralDenoise, enabled: true };
   const spectral = options.spectral === false ? null : await analyzeAdaptiveDenoiseSpectral(
     audio, spectralSettings, progressFor(options, "spectralNoise"),
@@ -227,14 +237,15 @@ export async function analyzeNoise(audio, options = {}) {
     safeAuto: event.eligibleForAutoRepair && !impulse.candidateLimitReached,
     risk: "MUSICAL_TRANSIENT",
   }));
-  const bursts = reviewBursts(audio, microBurst.repairCandidates);
+  const { bursts } = microBurst;
   return {
     clicks: screenClicks(audio, clicks), bursts,
     burstReview: {
       minimumScore: MINIMUM_BURST_SCORE, minimumDurationMs: MINIMUM_BURST_MS,
       highBandStartHz: BURST_HIGH_HZ, minimumHighDbfs: MINIMUM_BURST_HIGH_DBFS,
       maximumPredictabilityExclusive: BURST_PREDICTION_LIMIT,
-      detectedCount: microBurst.repairCandidates.length,
+      detectedCount: microBurst.detectedCount,
+      maxEventsPerFile: microBurst.limit,
       reviewCount: bursts.length,
     },
     clicksLimited: impulse.candidateLimitReached, burstsLimited: microBurst.limitReached,
