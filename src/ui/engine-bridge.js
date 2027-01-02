@@ -5,6 +5,7 @@ import { makeFindings } from "../diagnostics/findings.js";
 import { hasToneChange } from "../analyzers/discontinuity.js";
 import { ui } from "../i18n/index.js";
 import {
+  ALGORITHM_VERSION,
   analyze,
   applyMastering,
   assessFeasibility,
@@ -105,7 +106,10 @@ globalThis.addEventListener(
         };
         result = { meta, playback };
         if (type === "restore") {
-          before = payload.before;
+          // Cached measurements must agree with the current rendering algorithm.
+          before = payload.before.algorithmVersion === ALGORITHM_VERSION
+            ? payload.before
+            : await analyze(input, { ...ctx, includeTransitions: true, spectral: false });
           before.discontinuities = before.discontinuities.filter(hasToneChange);
           before.noise.clicks = screenClicks(input, before.noise.clicks);
           before.findings = makeFindings(before);
